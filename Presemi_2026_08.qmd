@@ -1,0 +1,773 @@
+---
+title: |
+  <b>プレゼミ</b> <br>
+  <span style="color: #282A36; ">Day8 : 利益分布の不規則性とイベント・スタディの基礎</span>
+author: "Soichi Matsuura"
+format:
+  revealjs:
+    theme: ["default", "dracula.scss"]
+    transition: convex
+    slide-number: true
+    code-line-numbers: false
+    highlight-style: github
+    html-math-method: katex
+    width: 1400
+    height: 800
+    footer: "Ritsumeikan University, Business Administration"
+    logo: "img/rits_logo.png"
+    controls: true
+execute:
+  echo: true
+  warning: false
+  message: false
+css: [mystyle.css, slide-fit.css]
+---
+
+```{r}
+#| purl: false
+#| echo: false
+pacman::p_load(tidyverse, patchwork, scale, ggthemes)
+# スライドの図で日本語が □ にならないようにする（教員側の描画設定）
+if (.Platform$OS.type == "windows") {
+    grDevices::windowsFonts(jp = grDevices::windowsFont("Meiryo"))
+    theme_set(theme_minimal(base_family = "jp", base_size = 15))
+} else {
+    theme_set(theme_minimal(base_family = "Hiragino Sans", base_size = 15))
+}
+options(pillar.print_max = 6, pillar.print_min = 6, width = 110)
+fmt_n <- function(x) format(x, big.mark = ",")
+f1 <- function(x) sprintf("%.1f", x)
+f2 <- function(x) sprintf("%.2f", x)
+fp <- function(x) sprintf("%+.2f%%", x * 100)
+```
+
+## 今日の座席 {.smaller}
+
+```{r}
+#| purl: false
+#| echo: false
+#| output: asis
+members <- c(
+    "イム", "上馬場", "中野", "井上", "井口", "佐藤", "内村", "北風",
+    "坂場", "大越", "尾形", "山中", "山田", "岡本", "川上", "木村",
+    "松永", "桐畑", "橋本", "永川", "泉", "田中", "白川", "草刈", "高杉"
+) # 25名
+n_desk <- 6 # 机は縦2 × 横3
+set.seed(20261127) # 座席を引き直すときは、この数字を変える
+shuffled <- sample(members)
+desk_id <- rep(seq_len(n_desk), length.out = length(shuffled)) # 4〜5名ずつに均等に配る
+seats <- split(shuffled, desk_id)
+
+cat('<div style="text-align:center; margin: 0.2em 0 0.5em; padding: 6px; background:#e7e2e2; border-radius:8px; font-weight:bold; color:#282A36;">前（スクリーン・教卓）</div>
+')
+cat('<div style="display:grid; grid-template-columns: repeat(3, 1fr); gap: 22px 28px;">
+')
+for (i in seq_len(n_desk)) {
+    cat(sprintf(
+        '<div style="border:3px solid #8556c7; border-radius:12px; padding:10px 14px; background:#faf8fd;"><div style="font-weight:bold; color:#8556c7; font-size:0.95em; margin-bottom:6px;">机 %d（%d名）</div><div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px 10px; font-size:1.25em; font-weight:bold; color:#282A36; text-align:center;">%s</div></div>
+',
+        i, length(seats[[i]]),
+        paste0('<div style="background:#ffffff; border:1px solid #e7e2e2; border-radius:6px; padding:4px 0;">', seats[[i]], "</div>", collapse = "")
+    ))
+}
+cat("</div>
+")
+```
+
+::: {.notes}
+座席はランダムに割り振っている（乱数の種は 20261127）。引き直すときは set.seed() の数字を変えてレンダリングし直す。
+:::
+
+## 今日の95分 {.smaller}
+
+| 時間 | 誰が | 内容 |
+|---|---|--------------|
+| 00–08 | 教員 | **前回の振り返り**／今日の2つのテーマ |
+| 08–28 | **教員+学生** | **第1部 本当に利益分布の不規則性は存在するのか**：Burgstahler & Chuk (2015) と Kahneman & Tversky の**損失回避** |
+| 28–43 | 教員 | **第2部 株価と利益情報を用いたイベント・スタディ**：Ball & Brown (1968) と Beaver (1968) |
+| 43–72 | **教員+学生** | **第3部 イベント・スタディの5ステップ**（`ch05_stock_data.csv` で実践）：イベント特定 → 相対日数 → リターン → AR → CAR |
+| 72–87 | **学生** | **ライブ分析**：別のイベント・別の市場リターンで CAR を計算して比べる |
+| 87–95 | 教員 | **まとめ**／次回へのつながり |
+
+::: {.code-output style="margin-top: 0.4em; padding: 6px 14px; font-size: 0.9em;"}
+**今日のゴール**<br>
+① **Burgstahler & Chuk (2015)** の論点と、**Kahneman & Tversky の損失回避**から「なぜゼロ付近に段差が生じるか」を説明できる<br>
+② **Ball & Brown (1968)** と **Beaver (1968)** の違いと、イベント・スタディが何を測る手法かを説明できる<br>
+③ `ch05_stock_data.csv` を使って、イベント・スタディの **5つの手順（イベント特定〜CAR計算）** を R で実装できる
+:::
+
+::: {.notes}
+プレゼミ第8回です。今日は前半で「利益分布アプローチ」の締めくくり（本当に不規則性は存在するのか？なぜゼロにこだわるのか？）を整理し、後半から次の大きなテーマ「株価と利益情報を用いたイベント・スタディ」に入ります。
+:::
+
+# 第1部：本当に利益分布の不規則性は存在するのか
+
+## 前回までの流れと、残された根本的な問い {.smaller}
+
+::: {.columns}
+::: {.column width="50%"}
+### 第6回・第7回でわかったこと
+
+- **第6回**：赤字回避・減益回避・予想未達回避のゼロ前後に「谷」と「山」がある（Burgstahler & Dichev, 1997）
+- **第7回**：Durtschi & Easton (2005) の批判を受け、**段階利益**や**税負担率**で切り分けると、ボトムラインや低税コスト群ほど段差が鮮明だった
+:::
+::: {.column width="50%"}
+### それでも残る2つの根本的な問い
+
+::: {.code-output}
+1. 批判（スケーリングや選択バイアス）をすべて検討したうえで、**本当に利益分布の不規則性は存在するのか？**
+2. そもそも、なぜ経営者や投資家は「利益が $+1$ 円か $-1$ 円か」という**ゼロの境界にそこまでこだわるのか？**
+:::
+:::
+:::
+
+<br>
+
+::: {.fragment}
+前半では、**Burgstahler and Chuk (2015)** による論争の総括と、**Kahneman and Tversky (1979)** の「**損失回避**」を使ってこの2つの問いに答えます。
+:::
+
+::: {.notes}
+第6回・第7回では日本のデータで分布のゆがみを確認し、批判に対する発展的な分析（段階利益・税負担率）を行った。
+ここで一度立ち止まり、学術論争の決着（Burgstahler & Chuk 2015）と、その背後にある人間心理の理論（プロスペクト理論・損失回避）を押さえてから、次のテーマ（市場の反応＝イベント・スタディ）へ進む。
+:::
+
+## 論争の整理：不規則性は「利益調整」か「統計の錯覚」か {.smaller}
+
+利益分布のゼロ付近の段差（キンク）をめぐり、2000年代後半に激しい論争が起きました。
+
+| 立場 | 代表的な研究 | 主張の核心 |
+|---|------|-----------|
+| **利益調整説** | Burgstahler & Dichev (1997)<br>Degeorge et al. (1999) | 経営者が赤字・減益・予想未達を避けるために利益を上方に調整した結果、ゼロ直前に「谷」、直後に「山」が生じる |
+| **統計的アーティファクト説（批判）** | Durtschi & Easton (2005, 2009)<br>Beaver, McNichols & Nelson (2007) | 利益調整ではなく、以下の**機械的な要因**だけで段差ができるのではないか：<br>① **スケーリング（デフレーター）**：株価や総資産で割る操作<br>② **サンプル選択バイアス**：データベースの収録条件や欠損<br>③ **税金の非対称性**：黒字は課税されるが赤字は非課税 |
+
+::: {.code-output}
+この批判に対して、原著者である Burgstahler らが真正面から再検証したのが <span class="markp">**Burgstahler and Chuk (2015)**</span> です。
+:::
+
+::: {.notes}
+Durtschi & Easton (2005, 2009) は「1株あたり利益（EPS）や総資産で割った比率を使うと、赤字企業と黒字企業で分母（株価など）の分布が違うため、割り算だけでゼロ付近に段差ができる」と主張した。
+また、Beaver, McNichols & Nelson (2007) は「黒字企業は法人税を払って利益が圧縮されるのでゼロのすぐ右に寄りやすく、赤字企業は税金がゼロなのでそのまま左に広がる」と指摘した。
+:::
+
+## Burgstahler and Chuk (2015) の検証と結論 {.smaller}
+
+Burgstahler & Chuk (2015, *JAE*) は、批判の2大論点である **「スケーリング」** と **「サンプル選択」** を徹底的に検証しました。
+
+::: {.columns}
+::: {.column width="50%"}
+### 反証①：スケーリングだけでは説明できない
+
+- 批判では「時価総額などで**割ること**が段差を生む」とされた
+- しかし検証の結果、**割り算をしない利益（EPS や金額ベース）**や、**分母の分布を統制したデータ**でも、ゼロ付近の不規則性は明確に残る
+- スケーリングが人工的な段差を作るのは、かなり特殊な条件に限られる
+:::
+::: {.column width="50%"}
+### 反証②：サンプル選択だけでも説明できない
+
+- 批判では「データベースの収録基準や、アナリスト予想がつく企業の偏りで赤字企業が減る」とされた
+- しかし、**選択バイアスが生じにくい全上場企業サンプル**や、**欠損・収録条件を揃えた比較**を行っても、ゼロ直前の落ち込みは消えない
+:::
+:::
+
+<br>
+
+::: {.code-output}
+**Burgstahler and Chuk (2015) の結論**：<br>
+スケーリングや選択バイアスへの配慮は分析設計として不可欠である（第7回の罠と同じ！）。しかし、それらをすべて統制しても不規則性は消えず、<span class="marky">**利益分布の不規則性（＝利益マネジメントの証拠）は本当に存在する**</span>と結論づけられた。
+:::
+
+::: {.notes}
+Burgstahler and Chuk (2015), "Do scaling and selection explain the earnings discontinuities?", Journal of Accounting and Economics, 60(1), 63-80.
+さらに Burgstahler and Chuk (2017, RAST) でも、不規則性の証拠は他の利益調整指標（裁量的発生高など）とも整合的であることを統合的に示している。
+学生へのメッセージ：「批判が出た＝元の理論が全否定された」ではなく、批判を検証し直すことで「どこまでが頑健な事実か」がクリアになるのが科学の進み方。
+:::
+
+## なぜ「ゼロ」にこだわるのか？ — 損失回避（Loss Aversion） {.smaller}
+
+では、**そもそもなぜ**経営者や投資家は「利益が $-1$ 円か $+1$ 円か」にこれほど敏感なのでしょうか？
+
+::: {.columns}
+::: {.column width="52%"}
+### 経済学の前提 vs 人間の心理
+
+- 伝統的な経済学（期待効用理論）では、価値は**資産の絶対水準**で決まるため、$-1$ 円と $+1$ 円の差は、$+100$ 円と $+102$ 円の差とほぼ同じはず
+- ところが、行動経済学の礎を築いた **Kahneman and Tversky (1979)** の<span class="markp">**プロスペクト理論（Prospect Theory）**</span>は、人間の判断には**3つの特徴**があることを明らかにした
+:::
+::: {.column width="48%"}
+### プロスペクト理論の3つの柱
+
+::: {.code-output}
+1. **参照点依存性**：絶対額ではなく、ある基準（**参照点**）からの「得か損か」で評価する
+2. **感応度逓減性**：参照点から離れるほど、同じ金額の変化に対する感じ方は鈍くなる
+3. <span class="marky">**損失回避（Loss Aversion）**</span>：同じ金額でも、**損をしたときの痛みは、得をしたときの喜びの約2〜2.5倍大きい**
+:::
+:::
+:::
+
+::: {.notes}
+Daniel Kahneman & Amos Tversky (1979), "Prospect Theory: An Analysis of Decision under Risk", Econometrica, 47(2), 263-291.
+カーネマンはこの業績で2002年にノーベル経済学賞を受賞（トベルスキーは1996年に逝去）。
+例え話：「1万円拾った喜び」と「1万円落としたショック」を比べると、落としたショックのほうが圧倒的に大きい。だから「損（マイナス）になること」を極端に嫌う。
+:::
+
+## プロスペクト理論の「価値関数」をグラフで見る {.smaller}
+
+Tversky & Kahneman (1992) の代表的な価値関数（$\alpha = \beta = 0.88, \ \lambda = 2.25$）を R で描いてみます。
+
+$$
+v(x) = \begin{cases} x^{\alpha} & (x \ge 0 \text{：利得}) \\ -\lambda (-x)^{\beta} & (x < 0 \text{：損失}) \end{cases}
+$$
+
+```{r}
+#| echo: false
+#| fig-height: 4.0
+#| fig-width: 11.5
+alpha <- 0.88
+beta <- 0.88
+lambda <- 2.25
+
+pt_df <- tibble(x = seq(-10, 10, by = 0.05)) |>
+    mutate(
+        v = if_else(x >= 0, x^alpha, -lambda * ((-x)^beta)),
+        領域 = if_else(x >= 0, "利得（黒字・増益・予想達成）", "損失（赤字・減益・予想未達）")
+    )
+
+v_pos <- 5^alpha
+v_neg <- -lambda * (5^beta)
+
+ggplot(pt_df, aes(x = x, y = v, colour = 領域)) +
+    geom_hline(yintercept = 0, colour = "grey50") +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+    geom_line(linewidth = 1.6) +
+    # x = +5 と x = -5 の対比を点線で示す
+    geom_segment(aes(x = 5, xend = 5, y = 0, yend = v_pos), linetype = "dotted", colour = "#e3439e", linewidth = 0.9) +
+    geom_segment(aes(x = 0, xend = 5, y = v_pos, yend = v_pos), linetype = "dotted", colour = "#e3439e", linewidth = 0.9) +
+    geom_segment(aes(x = -5, xend = -5, y = 0, yend = v_neg), linetype = "dotted", colour = "#879dde", linewidth = 0.9) +
+    geom_segment(aes(x = -5, xend = 0, y = v_neg, yend = v_neg), linetype = "dotted", colour = "#879dde", linewidth = 0.9) +
+    annotate("point", x = c(5, -5), y = c(v_pos, v_neg), size = 3.5, colour = c("#e3439e", "#879dde")) +
+    annotate("text", x = 5.3, y = v_pos + 1.2, label = paste0("+5 の喜び = ", f1(v_pos)), hjust = 0, fontface = "bold", colour = "#e3439e", size = 4.8) +
+    annotate("text", x = -5.3, y = v_neg - 1.2, label = paste0("-5 の痛み = ", f1(v_neg), "\n（喜びの2.25倍！）"), hjust = 1, fontface = "bold", colour = "#4d67b8", size = 4.8) +
+    annotate("text", x = 0.2, y = -15.5, label = "参照点（ゼロ）で傾きが急激に折れ曲がる", hjust = 0, fontface = "bold", colour = "#282A36", size = 4.5) +
+    scale_colour_manual(values = c("利得（黒字・増益・予想達成）" = "#e3439e", "損失（赤字・減益・予想未達）" = "#879dde")) +
+    labs(x = "参照点（ゼロ）からの利益の差 x", y = "主観的な価値 v(x)", colour = NULL) +
+    theme(legend.position = "top")
+```
+
+::: {.notes}
+グラフの読み方を丁寧に解説する。
+1. 横軸がゼロ（参照点）より右なら「利得」、左なら「損失」。
+2. 同じ「5」の動きでも、+5の喜び（+4.1）より、-5の痛み（-9.3）のほうが2.25倍も大きい。
+3. 注目すべきは「ゼロの直前（わずかな損失）」から「ゼロの直後（わずかな利得）」へ移るときの傾きの急さ。ここが一番「1円あたりの価値の変化」が大きい！
+:::
+
+## 損失回避が「利益分布の段差」を生み出すメカニズム {.smaller}
+
+::: {.columns}
+::: {.column width="50%"}
+### 投資家・取引先・銀行の目線
+
+- 会計報告における**参照点（Reference Point）**は、まさに第6回で学んだ**3つのベンチマーク**
+  1. **ゼロ（黒字 vs 赤字）**
+  2. **前期利益（増益 vs 減益）**
+  3. **予想利益（予想達成 vs 予想未達）**
+- 参照点をわずかに下回るだけで、投資家や取引先の評価（主観的価値）が**崖のように急落**する
+:::
+::: {.column width="50%"}
+### 経営者のインセンティブ
+
+::: {.code-output}
+- **すでに十分な黒字の会社**：さらに利益を $+1$ 億円増やしても、評価の上昇はわずか（感応度逓減）
+- **ぎりぎり赤字・予想未達の会社**：あと少し利益を押し上げて参照点を超えれば、<span class="markp">**評価の急落を回避できる（見返りが最大！）**</span>
+- 結果として、**ゼロの直前にいる企業ほど強く利益を押し上げ**、分布に「谷と山」が生まれる
+:::
+:::
+:::
+
+<br>
+
+::: {.fragment}
+**次の疑問**：本当に市場（投資家）は、利益情報に対して株価で反応しているのでしょうか？<br>
+ここから、**「株価と利益情報を用いたイベント・スタディ」**の世界に入ります！
+:::
+
+::: {.notes}
+第1部から第2部へのブリッジ。
+損失回避は「投資家が利益のベンチマークに強く反応する」ことを前提としている。
+では、実際に「利益情報や企業の発表に対して、株価がどう反応するか」をどうやってデータで測定すればよいのか？ それがイベント・スタディ。
+:::
+
+# 第2部：株価と利益情報を用いたイベント・スタディ
+
+## 実証会計学の原点：2つの歴史的論文（1968年） {.smaller}
+
+1968年、会計学の歴史を変えた**2本の論文**が *Journal of Accounting Research* に掲載されました。
+
+::: {.columns}
+::: {.column width="50%"}
+### Ball and Brown (1968)
+
+**「会計利益の経験的評価」**
+
+- **問い**：会計利益の数字は、投資家の意思決定に役立っているか？
+- **方法**：期待利益より上振れした企業（**Good News**）と下振れした企業（**Bad News**）に分け、決算発表月（0）の **12か月前から6か月後まで** の株価の動き（累積異常リターン）を追跡
+- **発見**：
+  1. Good News 企業は株価上昇、Bad News 企業は株価下落 → **会計利益は株価と連動する（有用である）**
+  2. ただし、**株価反応の約85〜90%は決算発表より前にすでに起きていた**（適時性の限界）
+:::
+::: {.column width="50%"}
+### Beaver (1968)
+
+**「年次利益公表の情報内容」**
+
+- **問い**：発表前にほとんど織り込まれているなら、**決算発表の瞬間そのもの**にはニュース価値はないのか？
+- **方法**：利益の良し悪しを仮定せず、決算発表週（第0週）の前後で **① 株式出来高（売買の活発さ）** と **② 株価リターンの変動幅（分散）** を測定
+- **発見**：
+  1. 決算発表週（第0週）に、**出来高と株価の変動幅が鋭くスパイク（急増）**した
+  2. 決算発表そのものが投資家の予想を更新させる **「情報内容（Information Content）」** を持っている直接的証拠
+:::
+:::
+
+::: {.notes}
+Ball & Brown (1968), "An Empirical Evaluation of Accounting Income Numbers", JAR, 6(2), 159-178.
+Beaver (1968), "The Information Content of Annual Earnings Announcements", JAR, 6(Supplement), 67-92.
+第5回でも Ball & Brown に少し触れたが、ここで改めて Beaver (1968) と対比して位置づける。
+:::
+
+## Ball & Brown (1968) と Beaver (1968) の比較 {.smaller}
+
+| 比較項目 | Ball and Brown (1968) | Beaver (1968) |
+|---|---|---|
+| **着目した指標** | 株価の**方向**（上がるか・下がるか）<br>→ 累積異常リターン（API / CAR） | 市場反応の**大きさ**（方向は問わない）<br>→ 出来高の増加・リターン分散の急上昇 |
+| **分析期間（ウィンドウ）** | **長い期間**（月次：$-12$ か月 〜 $+6$ か月） | **短い期間**（週次：発表週の前後） |
+| **明らかにしたこと** | 会計利益は1年間を通じて株価が織り込む情報と**整合的**（関連性がある） | 決算発表の**その瞬間**に、市場は新しい情報を受け取って反応している |
+| **研究手法の系統** | **関連性研究（Association Study）**の原型 | **イベント・スタディ（Event Study）**の原型 |
+
+::: {.code-output}
+これら2つの研究を土台として、**「ある出来事（イベント）が起きたとき、株価はどれだけ・いつ反応したか」**を統計的に測る標準手法が <span class="markp">**イベント・スタディ（Event Study）**</span> として確立されました。
+:::
+
+::: {.notes}
+現在の実証会計学・コーポレートファイナンスでは、決算発表だけでなく、業績予想修正、増配・減配、自社株買い、M&A、不祥事の発覚、新会計基準の導入など、あらゆる出来事の市場評価にイベント・スタディが使われている。
+:::
+
+# 第3部：イベント・スタディの5つのステップ
+
+## イベント・スタディの全体像（5ステップ） {.smaller}
+
+イベント・スタディは、次の**5つの手順**で進めます。
+
+```{=html}
+<svg viewBox="0 0 1320 260" style="width:100%;height:auto;" role="img" aria-label="イベント・スタディの5ステップを示すフロー図">
+  <defs>
+    <marker id="arr08" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8556c7"/>
+    </marker>
+  </defs>
+  <rect x="10" y="40" width="230" height="170" rx="14" fill="#faf8fd" stroke="#8556c7" stroke-width="3"/>
+  <text x="125" y="78" text-anchor="middle" font-size="21" font-weight="bold" fill="#8556c7">Step 1</text>
+  <text x="125" y="116" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">イベントと</text>
+  <text x="125" y="146" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">発生日時の特定</text>
+  <text x="125" y="185" text-anchor="middle" font-size="16" fill="#555">いつ・何が起きたか</text>
+
+  <line x1="242" y1="125" x2="274" y2="125" stroke="#8556c7" stroke-width="4" marker-end="url(#arr08)"/>
+
+  <rect x="278" y="40" width="230" height="170" rx="14" fill="#faf8fd" stroke="#8556c7" stroke-width="3"/>
+  <text x="393" y="78" text-anchor="middle" font-size="21" font-weight="bold" fill="#8556c7">Step 2</text>
+  <text x="393" y="116" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">相対日数の</text>
+  <text x="393" y="146" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">計算</text>
+  <text x="393" y="185" text-anchor="middle" font-size="16" fill="#555">イベント時点を 0 に揃える</text>
+
+  <line x1="510" y1="125" x2="542" y2="125" stroke="#8556c7" stroke-width="4" marker-end="url(#arr08)"/>
+
+  <rect x="546" y="40" width="230" height="170" rx="14" fill="#faf8fd" stroke="#8556c7" stroke-width="3"/>
+  <text x="661" y="78" text-anchor="middle" font-size="21" font-weight="bold" fill="#8556c7">Step 3</text>
+  <text x="661" y="116" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">株式リターンの</text>
+  <text x="661" y="146" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">計算</text>
+  <text x="661" y="185" text-anchor="middle" font-size="16" fill="#555">分割・配当を調整して算出</text>
+
+  <line x1="778" y1="125" x2="810" y2="125" stroke="#8556c7" stroke-width="4" marker-end="url(#arr08)"/>
+
+  <rect x="814" y="40" width="230" height="170" rx="14" fill="#faf8fd" stroke="#8556c7" stroke-width="3"/>
+  <text x="929" y="78" text-anchor="middle" font-size="21" font-weight="bold" fill="#8556c7">Step 4</text>
+  <text x="929" y="116" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">異常リターン</text>
+  <text x="929" y="146" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">(AR) の計算</text>
+  <text x="929" y="185" text-anchor="middle" font-size="16" fill="#555">市場全体の動きを差し引く</text>
+
+  <line x1="1046" y1="125" x2="1078" y2="125" stroke="#8556c7" stroke-width="4" marker-end="url(#arr08)"/>
+
+  <rect x="1082" y="40" width="230" height="170" rx="14" fill="#fbe3f1" stroke="#e3439e" stroke-width="3"/>
+  <text x="1197" y="78" text-anchor="middle" font-size="21" font-weight="bold" fill="#e3439e">Step 5</text>
+  <text x="1197" y="116" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">累積異常リターン</text>
+  <text x="1197" y="146" text-anchor="middle" font-size="22" font-weight="bold" fill="#282A36">(CAR) の計算</text>
+  <text x="1197" y="185" text-anchor="middle" font-size="16" fill="#555">期間を通じて足し合わせる</text>
+</svg>
+```
+
+::: {.code-output}
+今日は、第5回でも使った **`data/ch05_stock_data.csv`** を使って、この5ステップを1つずつ R で実装します。<br>
+※ 実際の短期イベント・スタディは**日次データ（相対日数）**を使いますが、`ch05_stock_data.csv` は**月次データ**なので、Ball & Brown (1968) と同じく**月単位（相対月数）**で仕組みを体感します。
+:::
+
+## 今日使うデータを確認する：`ch05_stock_data.csv` {.smaller}
+
+```{r}
+stock <- read_csv("data/ch05_stock_data.csv")
+glimpse(stock)
+```
+
+::: {.columns}
+::: {.column width="50%"}
+- 行数：**`r fmt_n(nrow(stock))` 行**（`r fmt_n(n_distinct(stock$firm_ID))` 社 × 最大72か月）
+- 期間：**2015年1月（`month_ID = 1`）〜 2020年12月（`month_ID = 72`）**
+:::
+::: {.column width="50%"}
+::: {.code-output}
+`DPS`（1株あたり配当）は **6月と12月** に記録されています（3月決算企業の期末配当・中間配当に対応）。<br>
+これを使って**「増配・減配イベント」**を作ってみましょう！
+:::
+:::
+:::
+
+::: {.notes}
+`ch05_stock_data.csv` は第5回で一度読み込んだことがあるので、学生にも馴染みがある。
+今回は財務データと結合せず、この株価データ1本だけでイベント・スタディの全5ステップを完結させる。
+:::
+
+## Step 1：株価が動くイベントとその発生日時を特定する {.smaller}
+
+::: {.columns}
+::: {.column width="48%"}
+### 考え方（日次データの場合）
+
+- まず**「どんな出来事（イベント）が株価を動かすか」**を決める
+  - 例：決算発表、業績予想の修正、**増配・減配**、株式分割、M&A
+- 次に**イベント発生日時**を正確に特定する
+  - 例：東京証券取引所の取引終了後（15:30以降）の発表なら、市場が反応できる**翌営業日**をイベント日（$t = 0$）とする
+:::
+::: {.column width="52%"}
+### 今回の設定（`ch05_stock_data.csv`）
+
+- 毎年6月の期末配当（`DPS`）を前年6月と比べ、
+  - **増配**（Good News）：今年 `DPS` $>$ 前年 `DPS`
+  - **据置**（Neutral）：今年 `DPS` $=$ 前年 `DPS`
+  - **減配**（Bad News）：今年 `DPS` $<$ 前年 `DPS`
+- 発生時点 `event_month` ＝ その年の6月の `month_ID`
+:::
+:::
+
+```{r}
+events <- stock |>
+    filter(month == 6) |>
+    arrange(firm_ID, year) |>
+    group_by(firm_ID) |>
+    mutate(
+        prev_DPS = lag(DPS),
+        イベント区分 = case_when(
+            is.na(prev_DPS) ~ NA_character_,
+            DPS > prev_DPS ~ "増配",
+            DPS < prev_DPS ~ "減配",
+            TRUE ~ "据置"
+        )
+    ) |>
+    ungroup() |>
+    filter(!is.na(イベント区分)) |>
+    select(firm_ID, event_year = year, event_month = month_ID, イベント区分)
+
+count(events, イベント区分)
+```
+
+::: {.notes}
+イベントの特定は研究設計の要。日次データでは「引け後（15:00/15:30以降）の適時開示を翌営業日にずらす」という実務上の注意点があることも口頭で補足する。
+ここでは `ch05_stock_data.csv` の6月配当の前年比較で、増配・据置・減配の3種類のイベント（計6,405件）を特定した。
+:::
+
+## Step 2：相対日数（相対月数）を計算する {.smaller}
+
+企業ごとにイベントが起きるカレンダー日付はバラバラです。そこで、<span class="markp">**イベント発生時点を `0` にそろえた時間軸（相対日数／相対月数）**</span>を作ります。
+
+```{=html}
+<svg viewBox="0 0 1200 220" style="width:100%;height:auto;" role="img" aria-label="推定ウィンドウとイベント・ウィンドウおよび相対日数の概念図">
+  <line x1="60" y1="120" x2="1140" y2="120" stroke="#282A36" stroke-width="4"/>
+  <!-- 推定ウィンドウ -->
+  <rect x="110" y="75" width="420" height="45" fill="#e7e2e2" stroke="#879dde" stroke-width="2" rx="6"/>
+  <text x="320" y="104" text-anchor="middle" font-size="20" font-weight="bold" fill="#282A36">推定ウィンドウ（正常リターンの推定）</text>
+  <!-- イベントウィンドウ -->
+  <rect x="640" y="75" width="380" height="45" fill="#fbe3f1" stroke="#e3439e" stroke-width="2" rx="6"/>
+  <text x="830" y="104" text-anchor="middle" font-size="20" font-weight="bold" fill="#e3439e">イベント・ウィンドウ（反応の計測）</text>
+  <!-- イベント日 t=0 -->
+  <line x1="830" y1="40" x2="830" y2="165" stroke="#e3439e" stroke-width="4" stroke-dasharray="8,5"/>
+  <circle cx="830" cy="120" r="8" fill="#e3439e"/>
+  <text x="830" y="30" text-anchor="middle" font-size="22" font-weight="bold" fill="#e3439e">イベント発生時点 (τ = 0)</text>
+  <!-- 目盛り -->
+  <text x="110" y="155" text-anchor="middle" font-size="18" fill="#555">-250日</text>
+  <text x="530" y="155" text-anchor="middle" font-size="18" fill="#555">-11日</text>
+  <text x="640" y="155" text-anchor="middle" font-size="18" fill="#e3439e" font-weight="bold">τ₁ (-6)</text>
+  <text x="830" y="192" text-anchor="middle" font-size="19" fill="#e3439e" font-weight="bold">0</text>
+  <text x="1020" y="155" text-anchor="middle" font-size="18" fill="#e3439e" font-weight="bold">τ₂ (+6)</text>
+</svg>
+```
+
+::: {.columns}
+::: {.column width="50%"}
+### 相対時間 $\tau$（タウ）の定義
+
+$$
+\tau = t - t_{\text{event}}
+$$
+
+- $\tau = 0$：イベント発生日（月）
+- $\tau = -1$：イベントの1日（1か月）前
+- $\tau = +1$：イベントの1日（1か月）後
+:::
+::: {.column width="50%"}
+::: {.code-output}
+**なぜ相対時間にするのか？**<br>
+A社のイベントは2016年6月、B社は2019年6月でも、**「イベント時点＝0」**にそろえれば、数千件のイベントを**同じ横軸に重ねて平均**できます！
+:::
+:::
+:::
+
+::: {.notes}
+日次データでは、イベント・ウィンドウとして $[-1, +1]$（3日間）や $[-5, +5]$（11日間）を使い、マーケットモデルを推定する場合はイベント前の $[-250, -11]$ などを推定ウィンドウに取る。
+今回は市場調整モデルを使うため推定ウィンドウは不要で、イベント・ウィンドウ $[-6, +6]$（前後6か月、計13か月）を切り出す。
+:::
+
+## Step 3：株式リターンを計算する {.smaller}
+
+第5回の復習です。株価の「金額」ではなく、**株式分割と配当を調整したリターン（変化率）**を計算します。
+
+$$
+R_{i,t} = \frac{P_{i,t} \times \text{調整係数}_{i,t} + \text{DPS}_{i,t}}{P_{i,t-1}} - 1
+$$
+
+```{r}
+stock_ret <- stock |>
+    arrange(firm_ID, month_ID) |>
+    group_by(firm_ID) |>
+    mutate(
+        R = (stock_price * adjustment_coefficient + DPS) / lag(stock_price) - 1
+    ) |>
+    ungroup()
+
+stock_ret |>
+    filter(firm_ID == 1, between(month_ID, 26, 30)) |>
+    select(firm_ID, year, month, stock_price, DPS, adjustment_coefficient, R)
+```
+
+::: {.code-output}
+`month_ID = 28`（2017年4月）は株式分割（`adjustment_coefficient = 1.2`）、`month_ID = 30`（6月）は配当（`DPS = 43`）が正しく織り込まれています。
+:::
+
+::: {.notes}
+第5回と同じ計算式。`arrange(firm_ID, month_ID)` と `group_by(firm_ID)` を忘れると別企業の株価で割ってしまう点も軽く確認する。
+:::
+
+## Step 4：異常リターン（AR）を計算する {.smaller}
+
+イベント当日にA社の株価が **+3%** 上がったとします。これは「イベントのおかげ」でしょうか？<br>
+もし**同じ日に株式市場全体（TOPIX等）も +3% 上がっていたら**、イベント固有の効果は **0%** です！
+
+$$
+\text{異常リターン } AR_{i,t} = \underbrace{R_{i,t}}_{\text{実現リターン}} - \underbrace{E[R_{i,t}]}_{\text{正常リターン（イベントがなければ得られたはずのリターン）}}
+$$
+
+### 正常リターン $E[R_{i,t}]$ の代表的な3つのモデル
+
+| モデル名 | 正常リターン $E[R_{i,t}]$ の定義 | 特徴 |
+|---|---|---|
+| **① 平均調整モデル** | 推定期間の平均リターン $\bar{R}_i$ | 最も単純だが、市場全体の急騰・急落を除外できない |
+| **② 市場調整モデル（今回使用）** | 市場リターン $R_{m,t}$ | **市場全体の動きを差し引く**（$\alpha=0, \beta=1$ と仮定）。簡潔で頑健 |
+| **③ マーケットモデル** | $\hat{\alpha}_i + \hat{\beta}_i R_{m,t}$ | 推定ウィンドウで回帰し、企業ごとの**市場感応度（$\beta$）**も調整 |
+
+::: {.notes}
+イベント・スタディの心臓部が「異常リターン（Abnormal Return: AR）」。
+「何も起きなかった世界（反事実：Counterfactual）」のリターンを正常リターンで近似し、実現値との差をとることでイベントの純粋な効果を抽出する。
+:::
+
+## Step 4（実装）：市場調整モデルで AR を求める {.smaller}
+
+各月（`month_ID`）の全上場企業の平均リターンを **市場リターン `R_m`** とし、各社のリターンから差し引いて **`AR`** を作ります。
+
+```{r}
+# 1. 各月の市場リターン（等加重平均）を計算
+mkt <- stock_ret |>
+    filter(!is.na(R)) |>
+    group_by(month_ID) |>
+    summarise(R_m = mean(R, na.rm = TRUE), .groups = "drop")
+
+# 2. 個別リターンから市場リターンを引いて異常リターン AR を計算
+stock_ar <- stock_ret |>
+    left_join(mkt, by = "month_ID") |>
+    mutate(AR = R - R_m)
+
+stock_ar |>
+    filter(firm_ID == 1, between(month_ID, 28, 31)) |>
+    select(firm_ID, year, month, R, R_m, AR)
+```
+
+::: {.code-output}
+これで、すべての企業・すべての月について、**市場全体の動きを取り除いた「固有の動き（`AR`）」**が計算できました。
+:::
+
+## Step 5：イベントと結合し、累積異常リターン（CAR）を計算する {.smaller}
+
+最後に、イベント表（Step 1）と `AR`（Step 4）をつなぎ、相対月数 $\tau \in [-6, +6]$ の範囲で **異常リターンを時間順に足し上げます**。
+
+$$
+CAR_{i}(\tau_1, \tau_2) = \sum_{\tau = \tau_1}^{\tau_2} AR_{i, \tau}, \qquad \overline{CAR}(\tau) = \sum_{s = -6}^{\tau} \overline{AR}_{s}
+$$
+
+```{r}
+# Step 1 のイベント表と Step 4 の AR を結合し、Step 2 の相対月数 rel_t を作る
+es_data <- events |>
+    left_join(
+        stock_ar |> select(firm_ID, month_ID, R, R_m, AR),
+        by = "firm_ID",
+        relationship = "many-to-many"
+    ) |>
+    mutate(rel_t = month_ID - event_month) |> # 相対月数（イベント月 = 0）
+    filter(between(rel_t, -6, 6), !is.na(AR))
+
+# イベント区分 × 相対月数ごとに平均 AR を求め、cumsum() で累積（CAR）する
+car_summary <- es_data |>
+    group_by(イベント区分, rel_t) |>
+    summarise(n = n(), mean_AR = mean(AR), .groups = "drop") |>
+    group_by(イベント区分) |>
+    arrange(rel_t) |>
+    mutate(CAR = cumsum(mean_AR)) |>
+    ungroup()
+```
+
+::: {.notes}
+`relationship = "many-to-many"` は、1社が複数年にわたってイベントを持つ（events側が複数行）かつ株価も複数月ある（stock_ar側が複数行）ための明示的指定。その直後に `filter(between(rel_t, -6, 6))` で各イベントの前後6か月だけを切り出す。
+`cumsum()` が「累積和（Cumulative Sum）」を計算するRの基本関数。
+:::
+
+## Step 5 の結果：増配・据置・減配の CAR をグラフで見る {.smaller}
+
+```{r}
+#| echo: false
+#| fig-height: 4.3
+#| fig-width: 12
+car_summary |>
+    mutate(イベント区分 = factor(イベント区分, levels = c("増配", "据置", "減配"))) |>
+    ggplot(aes(x = rel_t, y = CAR, colour = イベント区分)) +
+    geom_hline(yintercept = 0, colour = "grey50") +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+    geom_line(linewidth = 1.5) +
+    geom_point(size = 3) +
+    scale_x_continuous(breaks = -6:6) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+    scale_colour_manual(values = c("増配" = "#e3439e", "据置" = "grey50", "減配" = "#879dde")) +
+    labs(
+        title = "6月期末配当の変化（増配・据置・減配）をめぐる累積異常リターン（CAR）",
+        x = "相対月数 τ（0 ＝ 6月配当月）",
+        y = "平均累積異常リターン（CAR）",
+        colour = NULL
+    ) +
+    theme(legend.position = "top")
+```
+
+```{r}
+#| echo: false
+car_0 <- car_summary |>
+    filter(rel_t == 0) |>
+    select(イベント区分, CAR) |>
+    deframe()
+car_6 <- car_summary |>
+    filter(rel_t == 6) |>
+    select(イベント区分, CAR) |>
+    deframe()
+```
+
+::: {.code-output}
+- **増配企業**は `r fp(car_0["増配"])`（$\tau = 0$）→ **`r fp(car_6["増配"])`**（$\tau = +6$）、**減配企業**は `r fp(car_0["減配"])`（$\tau = 0$）→ **`r fp(car_6["減配"])`**（$\tau = +6$）と綺麗に開きました！
+- **注目**：イベント月（$\tau = 0$）より**前から株価が動き始めている**のも、**Ball & Brown (1968)** と同じ現象（業績予想修正や5月の決算発表を通じた市場の織り込み）です！
+:::
+
+::: {.notes}
+グラフの見どころを2点強調する。
+1. 増配（上）・据置（ほぼ0）・減配（下）の3本が見事な「ワニの口」のように分かれた。これがイベント・スタディの威力。
+2. しかも、6月（τ=0）の時点で突然動くのではなく、それ以前（決算期末の3月や決算発表の5月など）からじわじわと織り込まれている。さらにイベント後も少しドリフトしている（PEAD: Post-Earnings Announcement Drift に似た現象）。
+:::
+
+# ライブ分析（15分）
+
+## ペアで「別のイベント・別の設定」の CAR を検証する {.smaller}
+
+`ch05_stock_data.csv` を使って、次の3つのテーマ（A・B・C）から1つを選び、5ステップで CAR を計算してください。
+
+::: {.columns}
+::: {.column width="56%"}
+- **テーマA（12月の中間配当）**：Step 1 の `filter(month == 6)` を `filter(month == 12)` に変えて、中間配当の増配・減配で CAR がどう変わるか調べる
+- **テーマB（株式分割イベント）**：`adjustment_coefficient > 1` をイベントとして特定し、株式分割の前後6か月で CAR がプラスになるか調べる
+- **テーマC（時価総額加重の市場リターン）**：Step 4 の `R_m` を「等加重平均」から「**前月末の時価総額で重みづけした加重平均**」に変えても結果が変わらないか確かめる
+:::
+::: {.column width="44%"}
+::: {.code-output}
+**手順**：
+1. 結果がどうなりそうか、ペアで1分**予想**する
+2. 次のスライドのコードを動かして **CAR の表またはグラフ**を作る
+3. なぜその結果になったか、隣と解釈を共有する
+:::
+:::
+:::
+
+## ライブ分析のヒントコード（テーマA・B・C） {.smaller}
+
+```{r}
+#| eval: false
+# --- テーマA：12月の中間配当（month == 12）に変える ---
+events_dec <- stock |>
+    filter(month == 12) |> # ← ここを 6 から 12 に変更するだけ！
+    arrange(firm_ID, year) |>
+    group_by(firm_ID) |>
+    mutate(
+        prev_DPS = lag(DPS),
+        イベント区分 = case_when(
+            is.na(prev_DPS) ~ NA_character_,
+            DPS > prev_DPS ~ "増配", DPS < prev_DPS ~ "減配", TRUE ~ "据置"
+        )
+    ) |>
+    ungroup() |>
+    filter(!is.na(イベント区分)) |>
+    select(firm_ID, event_month = month_ID, イベント区分)
+
+# --- テーマB：株式分割イベント（adjustment_coefficient > 1） ---
+events_split <- stock |>
+    filter(adjustment_coefficient > 1) |>
+    select(firm_ID, event_month = month_ID) |>
+    mutate(イベント区分 = "株式分割")
+
+# --- テーマC：時価総額加重の市場リターン（weighted.mean） ---
+mkt_vw <- stock_ret |>
+    group_by(firm_ID) |>
+    mutate(mv_lag = lag(stock_price * shares_outstanding)) |>
+    ungroup() |>
+    filter(!is.na(R), !is.na(mv_lag)) |>
+    group_by(month_ID) |>
+    summarise(R_m = weighted.mean(R, w = mv_lag, na.rm = TRUE), .groups = "drop")
+```
+
+# まとめ
+
+## 今日おぼえたこと {.smaller}
+
+::: {.incremental}
+- **利益分布の不規則性（Burgstahler & Chuk, 2015）**：スケーリングやサンプル選択バイアスへの配慮は重要だが、それらを統制してもゼロ付近の段差は消えず、**利益マネジメントの証拠は頑健に存在する**
+- **損失回避（Kahneman & Tversky, 1979）**：人は「参照点（ゼロ）」を下回る損失の痛みを、同額の利得の喜びより約2〜2.5倍重く感じる。だからこそ経営者は**参照点（赤字・減益・予想未達）の回避**に強くこだわる
+- **実証会計学の2大古典**：
+  - **Ball & Brown (1968)**：利益の符号と累積異常リターン（方向）の連動と、発表前の織り込みを発見
+  - **Beaver (1968)**：決算発表週における出来高・株価変動幅の急増（情報内容）を発見
+- **イベント・スタディの5ステップ**：
+  1. **イベントと発生日時の特定** → 2. **相対日数（月数）の計算** → 3. **株式リターンの計算** → 4. **異常リターン（AR）の計算** → 5. **累積異常リターン（CAR）の計算**
+:::
+
+::: {.code-output style="margin-top: 0.4em;"}
+**次回に向けて**：今回は月次データで基本の5ステップを実装しました。次回は、**CAR が統計的に有意にゼロと異なるか（検定）**や、**利益情報（Good News / Bad News）との組み合わせ**へとさらに踏み込みます！
+:::
+
+::: {.notes}
+第8回のまとめ。利益分布アプローチ（第6〜8回前半）から、資本市場研究・イベント・スタディ（第8回後半〜）への橋渡しが完了した。
+:::

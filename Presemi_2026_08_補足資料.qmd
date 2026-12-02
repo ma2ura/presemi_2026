@@ -1,0 +1,753 @@
+---
+title: "2026年11月27日(金) プレゼミ"
+author: "Soichi Matsuura"
+date: "2026-11-27"
+format:
+  html:
+    code-line-numbers: false
+    highlight-style: github
+    html-math-method: katex
+    embed-resources: true # CSS/JS/図をHTMLに埋め込み（Synology Driveのファイル同期競合に依存しない単一ファイルにする）
+execute:
+  warning: false
+  message: false
+---
+
+## データの準備
+
+今回は、第6回〜第7回で続けてきた**「利益分布」の糸口を締めくくり**、**「株価と利益情報を用いたイベント・スタディ」**という新しいテーマに入ります。
+
+- **糸口①（利益分布）**：批判（スケーリング、サンプル選択バイアス、税金の非対称性）をすべて検討したうえで、会計利益分布のゼロ付近の**「不規則性」は本当に存在するのか？** そして、なぜ経営者や投資家は**ゼロの境界にそこまでこだわるのか？**
+- **糸口②（イベント・スタディ）**：**特定のイベント（決算発表、増配・減配、株式分割など）に対して、株価はいつ・どれだけ反応するのか？** を測定する実証会計研究の基本ツール。
+
+実践分析では、第5回でも使った月次株価データ `ch05_stock_data.csv` を使います。
+
+```{r setup}
+pacman::p_load(tidyverse, ggthemes, showtext, patchwork)
+sysfonts::font_add_google("Noto Sans JP", "noto")
+showtext::showtext_auto()
+options(scipen = 999) # 指数表記（1e+06など）を無効にする
+```
+
+```{r helpers, include = FALSE}
+fp <- function(x) sprintf("%+.2f%%", 100 * x) # 割合を符号付きパーセントで表示するヘルパー
+```
+
+```{r load_data}
+stock <- read_csv("data/ch05_stock_data.csv", show_col_types = FALSE)
+glimpse(stock)
+```
+
+このデータは**1社1月 ＝ 1行**（全`r format(nrow(stock), big.mark = ",")`行、`r n_distinct(stock$firm_ID)`社、2015年1月〜2020年12月の72か月）です。主な変数は以下の通りです。
+
+| 変数名 | 意味 |
+| :--- | :--- |
+| `year`, `month` | 年と月 |
+| `month_ID` | 月々の連番（2015年1月 = 1 〜 2020年12月 = 72） |
+| `firm_ID` | 企業番号 |
+| `stock_price` | 月末株価（円） |
+| `DPS` | 1株あたり配当（円） |
+| `shares_outstanding` | 発行済株式数（株） |
+| `adjustment_coefficient` | 株式分割・併合の調整係数（旧株1株あたりの新株数） |
+| `R_F` | 無リスク金利（月次） |
+
+このデータには、今日の分析で使う**2つの特徴**があります。
+
+```{r data_check}
+# ① 配当：DPS > 0 になるのは6月と12月だけ
+stock |>
+  filter(DPS > 0) |>
+  group_by(month) |>
+  summarise(
+    件数 = n(),
+    平均DPS = round(mean(DPS), 1),
+    中央値DPS = median(DPS),
+    .groups = "drop"
+  ) |>
+  knitr::kable()
+
+# ② 株式分割・併合：調整係数の分布
+stock |>
+  count(adjustment_coefficient, name = "件数") |>
+  arrange(adjustment_coefficient) |>
+  knitr::kable()
+```
+
+:::{.column-margin}
+**`adjustment_coefficient`（調整係数）とは？**
+株式の分割・併合があった月だけ `1` 以外になります。`1.2` は「旧株1株が新株1.2株になった（6分割5）」、`0.1` は「旧株10株が新株1株になった（10併合1）」という意味です。このデータでは分割（`> 1`）が169社・月、併合（`< 1`）が98社・月あります。
+:::
+
+- **配当**：`DPS > 0` になるのは**6月と12月だけ**（それぞれ7,125社・月、3月決算企業の中間・期末配当に対応）。これを**「増配・減配イベント」**の特定に使います。
+- **株式分割・併合**：`adjustment_coefficient = 1` が通常。`> 1` が分割、`< 1` が併合です。ライブ分析のテーマBで使います。
+
+---
+
+## 第1部：利益分布の不規則性は本当に存在するのか
+
+### 残された2つの根本的な問い
+
+第6回・第7回では、日本のデータで3つのベンチマーク（赤字・減益・予想未達）のゼロ前後に「谷」と「山」があることを確認し、批判（Durtschi & Easton 2005 など）に対する発展的な分析（段階利益・税負担率）を行いました。次のテーマへ進む前に、2つの根本的な問いを整理します。
+
+1. 批判（スケーリング、サンプル選択バイアス、税金の非対称性）をすべて検討したうえで、**利益分布の不規則性は本当に存在するのか？**
+2. そもそも、**「利益が $+1$ 円か $-1$ 円か」というゼロの境界に、なぜそこまでこだわるのか？**
+
+### 論争の整理：不規則性は「利益調整」か「統計の錯覚」か
+
+利益分布のゼロ付近の段差（キンク）をめぐり、2000年代後半に激しい論争が起きました。
+
+| 立場 | 代表的な研究 | 主張の核心 |
+| :--- | :--- | :--- |
+| **利益調整説** | Burgstahler & Dichev (1997)<br>Degeorge et al. (1999) | 経営者が赤字・減益・予想未達を避けるために利益を上方に調整した結果、ゼロ直前に「谷」、直後に「山」が生じる |
+| **統計的アーティファクト説（批判）** | Durtschi & Easton (2005, 2009)<br>Beaver, McNichols & Nelson (2007) | 利益調整ではなく、以下の**機械的な要因**だけで段差ができるのではないか：<br>① **スケーリング（デフレーター）**：株価や総資産で割る操作<br>② **サンプル選択バイアス**：データベースの収録条件や欠損<br>③ **税金の非対称性**：黒字は課税されるが赤字は非課税 |
+
+:::{.column-margin}
+**引用文献**
+- Burgstahler, D., and D. Dichev (1997). "Earnings Management, Tax Avoidance, and Discontinued Operations." *Journal of Accounting and Economics* 24 (1): 99–126.
+- Degeorge, F., J. Mitan, and P. Nash (1999). "Earnings Steps in Response to Economic Realities: An Empirical Analysis." *Journal of Accounting and Economics* 28 (3): 323–360.
+- Durtschi, C., and P. Easton (2005). "Earnings-Step Discontinuities, Scaling, and Selection Effects." *Journal of Accounting and Economics* 39 (1): 141–169.
+- Beaver, W. H., C. L. McNichols, and K. K. Nelson (2007). "The Distribution of Accounting Earnings around Material Thresholds." *Journal of Accounting and Economics* 43 (1–2): 47–82.
+- Burgstahler, D., and K. Chuk (2015). "Do Scaling and Selection Explain the Earnings Discontinuities?" *Journal of Accounting and Economics* 60 (1): 63–80.
+:::
+
+### Burgstahler and Chuk (2015)：論争の決着
+
+原著者である Burgstahler and Chuk (2015, *JAE*) は、批判の2大論点である**「スケーリング」**と**「サンプル選択」**を真正面から再検証しました。
+
+- **反証①：スケーリングだけでは説明できない**
+  - 批判では「時価総額などで**割ること**が段差を生む」とされた
+  - しかし、**割り算をしない利益（EPSや金額ベース）**や、**分母の分布を統制したデータ**でも、ゼロ付近の不規則性は明確に残る
+  - スケーリングが人工的な段差を作るのは、かなり特殊な条件に限られる
+- **反証②：サンプル選択だけでも説明できない**
+  - 批判では「データベースの収録基準や、アナリスト予想がつく企業の偏りで赤字企業が減る」とされた
+  - しかし、**選択バイアスが生じにくい全上場企業サンプル**や、**欠損・収録条件を揃えた比較**を行っても、ゼロ直前の落ち込みは消えない
+
+> **結論**：スケーリングや選択バイアスへの配慮は分析設計として不可欠である（第7回の罠と同じ！）。しかし、それらをすべて統制しても不規則性は消えず、**利益分布の不規則性（＝利益マネジメントの証拠）は本当に存在する**と結論づけられた。
+
+:::{.column-margin}
+**科学の進み方**
+「批判が出た ＝ 元の理論が全否定された」のではなく、批判を再検証することで「どこまでが頑健な事実か」がクリアになるのが科学の進み方です。
+:::
+
+
+### なぜ「ゼロ」にそこまでこだわるのか — 損失回避
+
+従来の経済学（期待効用説）では、効用は**資産の絶対水準**で決まるため、$-1$ 円と $+1$ 円の差は $+100$ 円と $+102$ 円の差とほぼ同じはずです。
+
+しかし、行動経済学の礎を築いた Kahneman and Tversky (1979) の**プロスペクト理論**は、人間の判断には次の**3つの特徴**があることを明らかにしました。
+
+1. **参照点依存**：金額の絶対額ではなく、**参照点からの「得・失」**として評価する
+2. **逓減感応性**：参照点から離れるほど、同じ金額変化の体感影響が**鈍る**
+3. **損失回避**：同じ金額でも、**損失の痛みは利益の喜びの約2〜2.5倍**大きい
+
+代表的な価値関数 $v(x)$（Tversky and Kahneman 1992 のパラメータ：$\alpha = \beta = 0.88$、$\lambda = 2.25$）は次の通りです。
+
+$$
+v(x) =
+\begin{cases}
+x^{\alpha} & (x \geq 0 \text{：利益側}) \\
+-\lambda (-x)^{\beta} & (x < 0 \text{：損失側})
+\end{cases}
+$$
+
+```{r prospect}
+alpha <- 0.88
+beta <- 0.88
+lambda <- 2.25
+
+pt_df <- tibble(x = seq(-10, 10, by = 0.05)) |>
+  mutate(
+    v = if_else(x >= 0, x^alpha, -lambda * ((-x)^beta)),
+    region = if_else(x >= 0, "利益（黒字・増益・予想達成）", "損失（赤字・減益・予想未達）")
+  )
+
+v_pos <- 5^alpha
+v_neg <- -lambda * (5^beta)
+
+ggplot(pt_df, aes(x = x, y = v, colour = region)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+  geom_line(linewidth = 1.6) +
+  geom_segment(aes(x = 5, xend = 5, y = 0, yend = v_pos), linetype = "dotted", colour = "#e3439e", linewidth = 0.9) +
+  geom_segment(aes(x = 0, xend = 5, y = v_pos, yend = v_pos), linetype = "dotted", colour = "#e3439e", linewidth = 0.9) +
+  geom_segment(aes(x = -5, xend = -5, y = 0, yend = v_neg), linetype = "dotted", colour = "#879dde", linewidth = 0.9) +
+  geom_segment(aes(x = -5, xend = 0, y = v_neg, yend = v_neg), linetype = "dotted", colour = "#879dde", linewidth = 0.9) +
+  annotate("point", x = c(5, -5), y = c(v_pos, v_neg), size = 3.5, colour = c("#e3439e", "#879dde")) +
+  annotate("text", x = 5.3, y = v_pos + 1.2, label = paste0("得+5の喜び = ", sprintf("%.1f", v_pos)), hjust = 0, fontface = "bold", colour = "#e3439e", size = 4.8) +
+  annotate("text", x = -5, y = v_neg - 1.5, label = paste0("失-5の痛み = ", sprintf("%.1f", v_neg), "（2.25倍！）"), hjust = 0.5, fontface = "bold", colour = "#4d67b8", size = 4.8) +
+  scale_colour_manual(values = c("利益（黒字・増益・予想達成）" = "#e3439e", "損失（赤字・減益・予想未達）" = "#879dde")) +
+  labs(x = "参照点（ゼロ）からの差 x", y = "主観的な価値 v(x)", colour = NULL) +
+  theme_minimal(base_family = "noto") +
+  theme(legend.position = "top")
+```
+
+:::{.column-margin}
+**引用文献**
+- Kahneman, D., and A. Tversky (1979). "Prospect Theory: An Analysis of Decision under Risk." *Econometrica* 47 (2): 263–291.
+- Tversky, A., and D. Kahneman (1992). "Advances in Prospect Theory: Cumulative Representation of Uncertainty." *Journal of Risk and Uncertainty* 5 (4): 297–323.
+:::
+
+グラフの要点：
+
+- **ゼロでの急なくびれ**：ゼロの直左で勾配が最も急 → ゼロ付近のわずかな変化ほど心理的インパクトが**最大**
+- **非対称性**：同じ大きさでも損失側が2.25倍急 → **損失の痛み ＞ 利益の喜び**
+
+### 損失回避が利益分布の「段差」を生む仕組み
+
+会計報告における**参照点**は、第6回で学んだ**3つのベンチマーク**そのものです。
+
+1. **ゼロ**（黒字 vs 赤字）
+2. **前年利益**（増益 vs 減益）
+3. **予想利益**（予想達成 vs 予想未達）
+
+経営者も投資家も、これらの参照点を**損益分岐点**として扱います。
+
+- **すでに十分黒字の企業**：さらに $+1$ 億増やしても、評価の上がり幅は小さい（逓減感応性）
+- **赤字・減益・予想未達の瀬戸際の企業**：わずかに利益を押し上げるだけで参照点を越えられ、**評価の崖状の下落を回避できる（効用最大化！）**
+
+結果として、**ゼロの直下にある企業ほど利益を押し上げるインセンティブが最も強く働き**、分布に「谷と山」が生まれます。第6回・第7回で確認した不規則性の背後にあるメカニズムは、まさにこの「損失の痛みが利益の喜びの2.25倍」という非対称性だったのです。
+
+**次の問い**：では、市場（投資家）は利益情報に株価を通じて本当に反応しているのか？ ここから**イベント・スタディ**の世界へ！
+
+
+---
+
+## 第2部：1968年の2大論文（イベント・スタディの起源）
+
+1968年、会計研究の歴史を変えた**2つの論文**が *Journal of Accounting Research* (JAR) に掲載されました。
+
+### Ball and Brown (1968)：「An Empirical Evaluation of Accounting Income Numbers」
+
+- **問い**：会計上の利益数字は、投資家の意思決定に**有用**なのか？
+- **方法**：企業を**Good News**（予想利益を上回る）と **Bad News**（予想利益を下回る）に分け、利益発表月（0）の**前12か月から後6か月**までの株価の動き（累積異常リターン）を追跡
+- **発見**：
+  1. Good News 企業は株価が上昇、Bad News 企業は下落 → **会計利益は株価と動く（有用）**
+  2. ただし、**株価反応の大部分は利益発表の前にすでに起きていた**（timeliness の限界）
+
+### Beaver (1968)：「The Information Content of Annual Earnings Announcements」
+
+- **問い**：発表前に大部分が織り込まれているなら、**発表の瞬間自体**にはニュースバリューがないのか？
+- **方法**：利益の良し悪しを仮定せず、利益発表週（週0）の前後で**①株式の取引高**と**②リターンの分散**を測定
+- **発見**：
+  1. 利益発表週（週0）に、**取引高とリターンの分散が急増**
+  2. 利益発表そのものに投資家の期待を**更新させる「情報内容（information content）」**がある、という直接証拠
+
+:::{.column-margin}
+**引用文献**
+- Ball, R., and P. J. Brown (1968). "An Empirical Evaluation of Accounting Income Numbers." *Journal of Accounting Research* 6 (2): 159–178.
+- Beaver, W. H. (1968). "The Information Content of Annual Earnings Announcements." *Journal of Accounting Research* 6 (Supplement): 67–92.
+:::
+
+### 2つの論文を比較すると
+
+| 比較項目 | Ball and Brown (1968) | Beaver (1968) |
+| :--- | :--- | :--- |
+| **注目指標** | 株価の**向き**（上下）→ 累積異常リターン（CAR） | 市場反応の**大きさ**（向きを無視）→ 取引高の増加・リターン分散の急増 |
+| **分析期間（ウィンドウ）** | **長期**（月次：$-12$〜$+6$） | **短期**（週次：発表週の前後） |
+| **示した内容** | 会計利益は株価に織り込まれる情報と**一致**している（association） | 利益発表の**瞬間**に市場が新しい情報を受けて反応する |
+| **研究方法の系譜** | **association study** の原形 | **event study** の原形 |
+
+この2つの研究を足がかりに、**「イベント発生時に株価がどう反応するか」を統計的に測る**標準手法が**イベント・スタディ**として確立しました。
+
+- Ball and Brown は株価が会計利益と動くこと（**向き**）を、Beaver は発表の瞬間に市場が情報を更新すること（**大きさ**）を示した
+- どちらも「株価は情報を反映しているか」という根本的な問いに株価データで答えた — これが**実証会計研究**の起源です
+
+イベント・スタディは、この問いに答える基本ツールです。次に R で実装してみます。
+
+
+---
+
+## 第3部：イベント・スタディの5ステップ（Rでの実装）
+
+**月次データ**（`ch05_stock_data.csv`）でイベント・スタディを実装します。実際にはイベント・スタディは**日次データ**で行うのが普通で、イベント・ウィンドウも $[-1, +1]$ の3日などがよく使われますが、**ロジックは全く同じ**です。
+
+### 全体像
+
+| ステップ | やること | 主なR関数 |
+| :--- | :--- | :--- |
+| 1. イベント特定 | いつ・どの企業で何が起きたか | `filter()` + `lag()` + `case_when()` |
+| 2. 相対月（τ） | 時間を「イベントから何か月前・後」で表す | `mutate()` |
+| 3. 株式リターン | 各社・各月の R を計算（分割・配当調整済み） | `lag()` |
+| 4. 異常リターン（AR） | 「本来のリターン」（市場リターン）を引く | `left_join()` + `mutate()` |
+| 5. 累積異常リターン（CAR） | AR を積み上げてイベント前後の反応を可視化 | `group_by()` + `cumsum()` |
+
+### ステップ1：イベントの特定（イベント特定）
+
+まず**「どの企業・どの月に何が起きたか」**を特定します。今回は**6月（中間配当）の配当増減**を対象とします。
+
+```{r step1}
+events <- stock |>
+  filter(month == 6) |>  # 6月（中間配当）
+  arrange(firm_ID, year) |>
+  group_by(firm_ID) |>
+  mutate(
+    prev_DPS = lag(DPS),  # 前年（前月）のDPS
+    イベント区分 = case_when(
+      is.na(prev_DPS) ~ NA_character_,  # 初年度は比較不能
+      DPS > prev_DPS ~ "増配",
+      DPS < prev_DPS ~ "減配",
+      TRUE ~ "据え置き"
+    )
+  ) |>
+  ungroup() |>
+  filter(!is.na(イベント区分)) |>
+  select(firm_ID, event_year = year, event_month = month_ID, イベント区分)
+
+count(events, イベント区分) |>
+  arrange(イベント区分)
+```
+
+:::{.column-margin}
+**イベント・タイミング（event timing）について**
+イベント・スタディでは「いつをイベント月とするか」が重要です。実際の研究では、**決算発表がマーケットクローズ後にされる**ため、**発表の翌営業日**をイベント日とします。今回の練習では月次データのため、配当が記録される**その月**をイベント月とします。
+:::
+
+- **増配**：`r nrow(events |> filter(イベント区分 == "増配")) |> format(big.mark = ",")` 社・月
+- **減配**：`r nrow(events |> filter(イベント区分 == "減配")) |> format(big.mark = ",")` 社・月
+- **据え置き**：`r nrow(events |> filter(イベント区分 == "据え置き")) |> format(big.mark = ",")` 社・月
+
+### ステップ2：相対月 τ（イベント月を基準にする）
+
+各イベントから**「何か月前・後か」**を表す**相対月 $\tau$** を作ります。$\tau = 0$ がイベント月、$\tau = -6$ が6か月前、$\tau = +6$ が6か月後です。
+
+```{r step2}
+events_w <- events |>
+  left_join(
+    stock |> select(firm_ID, month_ID),
+    by = "firm_ID",
+    relationship = "many-to-many"
+  ) |>
+  mutate(
+    rel_t = month_ID - event_month  # 相対月 τ
+  )
+
+events_w |>
+  filter(between(rel_t, -6, 6)) |>
+  count(イベント区分, rel_t) |>
+  arrange(イベント区分, rel_t)
+```
+
+:::{.column-margin}
+**推定ウィンドウとイベント・ウィンドウ**
+実際のイベント・スタディでは、**推定ウィンドウ**（例：$[-250, -11]$ 日）で市場モデルの係数を推定し、**イベント・ウィンドウ**（例：$[-1, +1]$ 日）で異常リターンを計算します。今回の月次練習では、$\tau \in [-6, +6]$ の13か月をイベント・ウィンドウとします。
+:::
+
+
+### ステップ3：株式リターンの計算（株式リターン）
+
+各社・各月の**株式リターン $R$** を計算します。ポイントは、**配当をリターンに含める**ことと、**株式分割・併合を調整係数で補正**することです。
+
+$$
+R_{i,t} = \frac{P_{i,t} \times adj_{i,t} + DPS_{i,t}}{P_{i,t-1}} - 1
+$$
+
+```{r step3}
+stock_ret <- stock |>
+  arrange(firm_ID, month_ID) |>
+  group_by(firm_ID) |>
+  mutate(
+    R = (stock_price * adjustment_coefficient + DPS) / lag(stock_price) - 1
+  ) |>
+  ungroup()
+
+stock_ret |>
+  filter(firm_ID == 1, between(month_ID, 26, 30)) |>
+  select(firm_ID, year, month, stock_price, DPS, adjustment_coefficient, R) |>
+  round(3) |>
+  knitr::kable()
+```
+
+:::{.column-margin}
+**なぜ配当を足すのか？**
+配当は株主の**リターン**の一部です。配当を無視すると、減配・非配当月のリターンを過小評価してしまいます。
+:::
+
+### ステップ4：異常リターン AR（異常リターン）
+
+**異常リターン（Abnormal Return, AR）**は、**「実際に起きたリターン $R$」から「何が起きても起きたはずのリターン（正常リターン）」を引いたもの**です。
+
+$$
+AR_{i,t} = R_{i,t} - R_{normal}
+$$
+
+「正常リターン」のモデルには主に3つあります。
+
+| モデル | 正常リターン | 特徴 |
+| :--- | :--- | :--- |
+| **Market Model** | $\alpha + \beta R_{m,t}$ | 市場リターンで調整（最も一般的） |
+| **Constant Mean Model** | $\bar{R}$（推定期間の平均） | 市場モデルを推定できない場合の簡便な代替 |
+| **Fama-French 3-Factor** | $\alpha + \beta_mkt Mkt_t + \beta_smb SMB_t + \beta_hml HML_t$ | サイズ・バリュー要因でも調整 |
+
+今回の練習では、**最簡の「等権市場リターン」を正常リターン**とします。
+
+```{r step4}
+# 等権市場リターン：各月の全株式リターンの平均
+mkt <- stock_ret |>
+  filter(!is.na(R)) |>
+  group_by(month_ID) |>
+  summarise(R_m = mean(R, na.rm = TRUE), .groups = "drop")
+
+# 異常リターン AR
+stock_ar <- stock_ret |>
+  left_join(mkt, by = "month_ID") |>
+  mutate(AR = R - R_m)
+
+stock_ar |>
+  filter(firm_ID == 1, between(month_ID, 28, 31)) |>
+  select(firm_ID, year, month, R, R_m, AR) |>
+  round(4) |>
+  knitr::kable()
+```
+
+:::{.column-margin}
+**正常リターンモデル（counterfactual）について**
+AR の「引き算」の相手である正常リターンの選び方が、結果の解釈に大きく影響します。ライブ分析のテーマCで、**等権 vs 時価総額加重**の2通りの市場リターンでどう変わるかを確認します。
+:::
+
+
+### ステップ5：累積異常リターン CAR（累積異常リターン）
+
+**累積異常リターン（Cumulative Abnormal Return, CAR）**は、AR をイベント月を中心に**積み上げたもの**です。
+
+$$
+CAR_{i,t} = \sum_{s=-6}^{t} AR_{i,s}
+$$
+
+イベント群ごとに平均 AR を積み上げ、平均 CAR の経路を描きます。
+
+```{r step5}
+es_data <- events |>
+  left_join(
+    stock_ar |> select(firm_ID, month_ID, AR),
+    by = "firm_ID",
+    relationship = "many-to-many"
+  ) |>
+  mutate(rel_t = month_ID - event_month) |>
+  filter(between(rel_t, -6, 6), !is.na(AR))
+
+car_summary <- es_data |>
+  group_by(イベント区分, rel_t) |>
+  summarise(n = n(), mean_AR = mean(AR), .groups = "drop") |>
+  group_by(イベント区分) |>
+  arrange(rel_t) |>
+  mutate(CAR = cumsum(mean_AR)) |>
+  ungroup()
+```
+
+:::{.column-margin}
+**イベント・ウィンドウの重複**
+複数のイベントが近い月に起こると、ウィンドウが重なることがあります（このデータでは83,265のウィンドウ観察のなかで4,961社・月が2つのイベント・ウィンドウに入りますが、最大でも2つまで）。今回の練習では重複した観察もそのまま使います。
+:::
+
+```{r car_plot, fig.width = 9, fig.height = 5.5}
+car_summary |>
+  mutate(イベント区分 = factor(イベント区分, levels = c("増配", "据え置き", "減配"))) |>
+  ggplot(aes(x = rel_t, y = CAR, colour = イベント区分)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+  geom_line(linewidth = 1.5) +
+  geom_point(size = 3) +
+  scale_x_continuous(breaks = -6:6) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_colour_manual(values = c("増配" = "#e3439e", "据え置き" = "grey50", "減配" = "#879dde")) +
+  labs(
+    title = "6月（中間）配当変更時の累積異常リターン（CAR）",
+    subtitle = "（増配・据え置き・減配の3群を比較）",
+    x = "相対月 τ（0 = 配当月）",
+    y = "平均累積異常リターン（CAR）",
+    colour = NULL
+  ) +
+  theme_minimal(base_family = "noto") +
+  theme(legend.position = "top")
+```
+
+### 結果の読み方
+
+```{r read_car}
+car_0 <- car_summary |> filter(rel_t == 0) |> select(イベント区分, CAR) |> deframe()
+car_6 <- car_summary |> filter(rel_t == 6) |> select(イベント区分, CAR) |> deframe()
+cat("イベント月（τ=0）のCAR：増配", fp(car_0[["増配"]]), "／ 据え置き", fp(car_0[["据え置き"]]), "／ 減配", fp(car_0[["減配"]]), "\n")
+cat("τ=+6 のCAR：増配", fp(car_6[["増配"]]), "／ 据え置き", fp(car_6[["据え置き"]]), "／ 減配", fp(car_6[["減配"]]), "\n")
+```
+
+**読み方**（等権市場リターンを正常リターンとする場合）：
+
+- **増配**：イベント月（τ=0）で CAR が `r fp(car_0[["増配"]])` まで上昇し、τ=+6 には `r fp(car_6[["増配"]])` まで積み上がる
+- **減配**：τ=0 で `r fp(car_0[["減配"]])` まで下落し、τ=+6 では `r fp(car_6[["減配"]])` までさらに低下
+- **据え置き**：ほぼゼロのまわりをうろつく（`r fp(car_0[["据え置き"]])` → `r fp(car_6[["据え置き"]])`）
+
+つまり、**配当の増減というイベントに対して、株価は「増配＝上昇」「減配＝下落」という方向で反応している**ことが見えます。この「イベント前後の CAR の動き」を読み解くのがイベント・スタディの醍醐味です。
+
+
+---
+
+## ライブ分析（3つのテーマ）
+
+ここからは、5ステップを応用して**3つのテーマ**を分析します。
+
+### テーマA：期末（12月）の配当変更
+
+ステップ1の `month == 6` を **`month == 12`** に変えるだけです。
+
+```{r theme_a}
+events_dec <- stock |>
+  filter(month == 12) |>  # ← ここだけ12月（期末配当）
+  arrange(firm_ID, year) |>
+  group_by(firm_ID) |>
+  mutate(
+    prev_DPS = lag(DPS),
+    イベント区分 = case_when(
+      is.na(prev_DPS) ~ NA_character_,
+      DPS > prev_DPS ~ "増配",
+      DPS < prev_DPS ~ "減配",
+      TRUE ~ "据え置き"
+    )
+  ) |>
+  ungroup() |>
+  filter(!is.na(イベント区分)) |>
+  select(firm_ID, event_month = month_ID, イベント区分)
+
+count(events_dec, イベント区分) |>
+  arrange(イベント区分)
+```
+
+:::{.column-margin}
+**サンプルの端（τ=+6）**
+12月2020年のイベントは、$+6$か月先がサンプル（2020年12月）の範囲外になるため、τ=+6 の CAR は2015〜2019年のイベントのみで計算されます（例：減配群は1,440 → 1,127社・月に減少）。
+:::
+
+```{r theme_a_car}
+es_a <- events_dec |>
+  left_join(stock_ar |> select(firm_ID, month_ID, AR), by = "firm_ID", relationship = "many-to-many") |>
+  mutate(rel_t = month_ID - event_month) |>
+  filter(between(rel_t, -6, 6), !is.na(AR))
+
+car_a <- es_a |>
+  group_by(イベント区分, rel_t) |>
+  summarise(mean_AR = mean(AR, na.rm = TRUE), .groups = "drop") |>
+  group_by(イベント区分) |>
+  arrange(rel_t) |>
+  mutate(CAR = cumsum(mean_AR)) |>
+  ungroup()
+
+car_a0 <- car_a |> filter(rel_t == 0) |> select(イベント区分, CAR) |> deframe()
+car_a6 <- car_a |> filter(rel_t == 6) |> select(イベント区分, CAR) |> deframe()
+
+car_a |>
+  mutate(イベント区分 = factor(イベント区分, levels = c("増配", "据え置き", "減配"))) |>
+  ggplot(aes(x = rel_t, y = CAR, colour = イベント区分)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+  geom_line(linewidth = 1.5) +
+  geom_point(size = 3) +
+  scale_x_continuous(breaks = -6:6) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_colour_manual(values = c("増配" = "#e3439e", "据え置き" = "grey50", "減配" = "#879dde")) +
+  labs(
+    title = "12月（期末）配当変更時の累積異常リターン（CAR）",
+    x = "相対月 τ（0 = 配当月）",
+    y = "平均累積異常リターン（CAR）",
+    colour = NULL
+  ) +
+  theme_minimal(base_family = "noto") +
+  theme(legend.position = "top")
+```
+
+### テーマAの結果
+
+| 区分 | 6月（中間）τ=0 | 6月 τ=+6 | 12月（期末）τ=0 | 12月 τ=+6 |
+| :--- | :--- | :--- | :--- | :--- |
+| 増配 | `r fp(car_0[["増配"]])` | `r fp(car_6[["増配"]])` | `r fp(car_a0[["増配"]])` | `r fp(car_a6[["増配"]])` |
+| 据え置き | `r fp(car_0[["据え置き"]])` | `r fp(car_6[["据え置き"]])` | `r fp(car_a0[["据え置き"]])` | `r fp(car_a6[["据え置き"]])` |
+| 減配 | `r fp(car_0[["減配"]])` | `r fp(car_6[["減配"]])` | `r fp(car_a0[["減配"]])` | `r fp(car_a6[["減配"]])` |
+
+- **6月と12月で方向は同じ**（増配＝上昇、減配＝下落）
+- ただし、**12月の反応は6月の約半分**（例：増配は6月で `r fp(car_0[["増配"]])` に対し、12月は `r fp(car_a0[["増配"]])`）
+
+配当の**変更幅**（DPS の変化率）自体は6月と12月でほぼ同じなので、反応の差は**タイミング（中間 vs 期末）**の違いに求めるのが自然です。
+
+
+### テーマB：株式分割
+
+`adjustment_coefficient > 1` の月をイベントとします（分割は**増配・減配のような「増減」がない**ため、単一の区分で扱います）。
+
+```{r theme_b}
+events_split <- stock |>
+  filter(adjustment_coefficient > 1) |>  # 株式分割
+  select(firm_ID, event_month = month_ID) |>
+  mutate(イベント区分 = "株式分割")
+
+count(events_split, イベント区分)
+
+es_b <- events_split |>
+  left_join(stock_ar |> select(firm_ID, month_ID, AR), by = "firm_ID", relationship = "many-to-many") |>
+  mutate(rel_t = month_ID - event_month) |>
+  filter(between(rel_t, -6, 6), !is.na(AR))
+
+car_b <- es_b |>
+  group_by(イベント区分, rel_t) |>
+  summarise(n = n(), mean_AR = mean(AR, na.rm = TRUE), .groups = "drop") |>
+  group_by(イベント区分) |>
+  arrange(rel_t) |>
+  mutate(CAR = cumsum(mean_AR)) |>
+  ungroup()
+
+car_b0 <- car_b |> filter(rel_t == 0) |> select(CAR) |> deframe()
+car_b6 <- car_b |> filter(rel_t == 6) |> select(CAR) |> deframe()
+
+car_b |>
+  ggplot(aes(x = rel_t, y = CAR)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+  geom_line(linewidth = 1.5, colour = "#e3439e") +
+  geom_point(size = 3, colour = "#e3439e") +
+  scale_x_continuous(breaks = -6:6) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  labs(
+    title = "株式分割時の累積異常リターン（CAR）",
+    x = "相対月 τ（0 = 分割月）",
+    y = "平均累積異常リターン（CAR）"
+  ) +
+  theme_minimal(base_family = "noto")
+```
+
+:::{.column-margin}
+**株式分割は企業価値を変えない**
+株式分割は、株価を調整係数で割るだけの**機械的なイベント**で、企業価値自体は変わりません（リターンの計算式が `adjustment_coefficient` で調整しているのはこのため）。効率的市場では、分割そのものから AR は生じないはずです。
+:::
+
+### テーマBの結果
+
+- 分割イベントは `r nrow(events_split)` 社・月（`r n_distinct(events_split$firm_ID)` 社）
+- CAR はイベント月（τ=0）で `r fp(car_b0)`、τ=+6 で `r fp(car_b6)` と**緩やかに上昇**するが、**イベント月にスパイク（急な跳ね）は小さい**
+- 株式分割は企業価値を変えない機械的なイベントなので、この緩やかな上昇は、**分割する企業はやや小規模企業**（中央値時価総額 186億円 vs 全社 256億円）で、このサンプルでは小規模株が平均的に高リターン（サイズ効果）だからと解釈するのが自然です
+
+
+### テーマC：正常リターンモデルを変えてみる（時価総額加重市場リターン）
+
+ステップ4の正常リターンを、等権の代わりに**時価総額加重市場リターン**に置き換えてみます（前月時価総額 $P_{i,t-1} \times shares_{i,t-1}$ で加重）。
+
+```{r theme_c}
+# 時価総額加重市場リターン
+mkt_vw <- stock_ret |>
+  group_by(firm_ID) |>
+  mutate(mv_lag = lag(stock_price * shares_outstanding)) |>
+  ungroup() |>
+  filter(!is.na(R), !is.na(mv_lag)) |>
+  group_by(month_ID) |>
+  summarise(R_m = weighted.mean(R, w = mv_lag, na.rm = TRUE), .groups = "drop")
+
+stock_ar_vw <- stock_ret |>
+  left_join(mkt_vw, by = "month_ID") |>
+  mutate(AR = R - R_m)
+
+es_c <- events |>
+  left_join(stock_ar_vw |> select(firm_ID, month_ID, AR), by = "firm_ID", relationship = "many-to-many") |>
+  mutate(rel_t = month_ID - event_month) |>
+  filter(between(rel_t, -6, 6), !is.na(AR))
+
+car_c <- es_c |>
+  group_by(イベント区分, rel_t) |>
+  summarise(mean_AR = mean(AR, na.rm = TRUE), .groups = "drop") |>
+  group_by(イベント区分) |>
+  arrange(rel_t) |>
+  mutate(CAR = cumsum(mean_AR)) |>
+  ungroup()
+
+car_c0 <- car_c |> filter(rel_t == 0) |> select(イベント区分, CAR) |> deframe()
+car_c6 <- car_c |> filter(rel_t == 6) |> select(イベント区分, CAR) |> deframe()
+
+# 2つの市場リターン定義を比較
+mkt_ew <- stock_ret |> filter(!is.na(R)) |> group_by(month_ID) |>
+  summarise(R_m = mean(R, na.rm = TRUE), .groups = "drop")
+
+p_ew <- car_summary |>
+  mutate(イベント区分 = factor(イベント区分, levels = c("増配", "据え置き", "減配"))) |>
+  ggplot(aes(x = rel_t, y = CAR, colour = イベント区分)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+  geom_line(linewidth = 1.5) +
+  geom_point(size = 3) +
+  scale_x_continuous(breaks = -6:6) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_colour_manual(values = c("増配" = "#e3439e", "据え置き" = "grey50", "減配" = "#879dde")) +
+  labs(title = "等権（EW）の場合", x = "相対月 τ（0 = 配当月）", y = "平均CAR", colour = NULL) +
+  theme_minimal(base_family = "noto") +
+  theme(legend.position = "top")
+
+p_vw <- car_c |>
+  mutate(イベント区分 = factor(イベント区分, levels = c("増配", "据え置き", "減配"))) |>
+  ggplot(aes(x = rel_t, y = CAR, colour = イベント区分)) +
+  geom_hline(yintercept = 0, colour = "grey50") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+  geom_line(linewidth = 1.5) +
+  geom_point(size = 3) +
+  scale_x_continuous(breaks = -6:6) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  scale_colour_manual(values = c("増配" = "#e3439e", "据え置き" = "grey50", "減配" = "#879dde")) +
+  labs(title = "時価加重（VW）の場合", x = "相対月 τ（0 = 配当月）", y = "平均CAR", colour = NULL) +
+  theme_minimal(base_family = "noto") +
+  theme(legend.position = "top")
+
+p_ew | p_vw  # patchwork
+```
+
+
+### テーマCの結果
+
+| 区分 | 等権（EW）τ=0 | 等権 τ=+6 | 時価加重（VW）τ=0 | 時価加重 τ=+6 |
+| :--- | :--- | :--- | :--- | :--- |
+| 増配 | `r fp(car_0[["増配"]])` | `r fp(car_6[["増配"]])` | `r fp(car_c0[["増配"]])` | `r fp(car_c6[["増配"]])` |
+| 据え置き | `r fp(car_0[["据え置き"]])` | `r fp(car_6[["据え置き"]])` | `r fp(car_c0[["据え置き"]])` | `r fp(car_c6[["据え置き"]])` |
+| 減配 | `r fp(car_0[["減配"]])` | `r fp(car_6[["減配"]])` | `r fp(car_c0[["減配"]])` | `r fp(car_c6[["減配"]])` |
+
+- **3群の上下関係（増配＞据え置き＞減配）は同じ**のまま
+- しかし、**すべての群が約5〜8ポイント上方にシフト**している（例：減配は `r fp(car_0[["減配"]])` → `r fp(car_c0[["減配"]])` と、**符号まで反転**）
+
+**なぜか？** このサンプルでは**等権市場リターンの平均（月次 `r fp(mean(mkt_ew$R_m))`）が、時価加重（`r fp(mean(mkt_vw$R_m))`）より高い**です。つまり、**小規模株が平均的に高リターン**（サイズ効果）を生んでおり、等権平均がそれを強く反映します。
+
+$$
+AR_{VW} = R - R_{m,VW} \;=\; \underbrace{\bigl(R - R_{m,EW}\bigr)}_{AR_{EW}} \;+\; \bigl(R_{m,EW} - R_{m,VW}\bigr)
+$$
+
+同じ株式のリターン $R$ に対して、引く市場リターンが小さい（VW）ほど AR は大きくなるため、**正常リターンモデルの選び方が CAR の水準（場合によっては符号）を大きく変える**のです。
+
+:::{.column-margin}
+**研究への教訓**
+イベント・スタディでは、正常リターンモデル（市場モデルのβ推定、Fama-French 3因子、等権 vs 時価加重など）を**複数試して結果が頑健かを確認する**のが標準的な做法です。
+:::
+
+- **相対的なパターン（「crocodile mouth」の形）は頑健**だが、**水準は正常リターンモデルに敏感**
+- 実研究では、**複数の正常リターンモデルで結果を報告する**（robustness check）
+
+
+---
+
+## まとめ
+
+### 今回の要点
+
+1. **利益分布の不規則性**：スケーリング・サンプル選択・税金の非対称性の批判を検討しても、ゼロ付近の「谷と山」は消えず、**不規則性（利益マネジメントの証拠）は本当に存在する**（Burgstahler & Chuk 2015）
+2. **ゼロにこだわる理由**：損失回避（損失の痛みは利益の喜びの約2.25倍）。参照点（ゼロ・前年・予想）の直下にある企業ほど、わずかな利益押し上げで評価の崖を回避できる
+3. **イベント・スタディの起源**：Ball and Brown (1968) は会計利益と株価の**一致（向き）**を、Beaver (1968) は発表瞬間の**情報内容（大きさ）**を示した
+4. **イベント・スタディの5ステップ**：イベント特定 → 相対月 τ → 株式リターン → 異常リターン AR → 累積異常リターン CAR
+5. **配当イベント**：増配は株価上昇、減配は下落。反応は**中間（6月）＞期末（12月）**
+6. **正常リターンモデルの重要性**：等権 vs 時価加重で CAR の**水準（場合によっては符号）が大きく変わる**。相対パターンは頑健でも、複数モデルで確認する（robustness）
+
+### 関数のまとめ
+
+| 関数 | 用途 |
+| :--- | :--- |
+| `lag()` | 前月（前年）の値をずらして取得（prev_DPS、前月株価） |
+| `case_when()` | イベントの区分（増配・減配・据え置き）を条件分岐で作る |
+| `left_join(relationship = "many-to-many")` | 各社の全月とイベントを結合してウィンドウを作る |
+| `between()` | イベント・ウィンドウ $\tau \in [-6, +6]$ を抽出 |
+| `group_by()` + `summarise()` | イベント群 × 相対月ごとに平均 AR を計算 |
+| `cumsum()` | AR を累積して CAR を計算 |
+| `weighted.mean()` | 時価総額加重市場リターンを計算 |
+
+### 次にやること
+
+- **CAR の有意性検定**：平均 CAR が統計的にゼロと異なるか（t 検定や非参数的検定）を確認
+- **利益情報との統合**：配当・利益発表のイベント・スタディを組み合わせ、「利益情報」全般への株価反応を測る
+

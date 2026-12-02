@@ -1,0 +1,741 @@
+---
+title: "2026年12月4日(金) プレゼミ"
+author: "Soichi Matsuura"
+date: "2026-12-04"
+format:
+  html:
+    code-line-numbers: false
+    highlight-style: github
+    html-math-method: katex    embed-resources: true # CSS/JS/図をHTMLに埋め込み（単一ファイルで共有しやすいように）
+execute:
+  warning: false
+  message: false
+---
+
+## 今日のゴール（実習）
+
+前回（Day8）では、**イベント・スタディの5ステップ**を理解し、教員がライブで実演しました。今日は、**自分のパソコンで R を動かして**、その5ステップを**自力で実装**する実習です。
+
+- **ゴール①**：R でイベント・スタディの **5ステップ（イベント特定 → 相対月数 → リターン → AR → CAR）** を**自力で実装**できる
+- **ゴール②**：**別のイベント**（12月配当・3月決算・株式分割）に適用して **CAR を再現**できる
+- **ゴール③**：**t検定**で CAR の有意性を確認し、**損失回避の観点**から結果を解釈できる
+
+:::{.column-margin}
+**この補足資料の使い方**
+
+スライドには「コードの骨組み」と「ヒント」しか載せられていません。この補足資料には、**各演習の完成コードと実際の計算結果**がすべてあります。自分のPCでつまずいたら、ここを参照してください。
+
+> **ただし、まずは自力で書いてから**答えを見てください。「書いてつまずく」のが学習です。
+:::
+
+## 準備：自分のPCで R を動かす
+
+まずは、自分のPCの環境を整えます。
+
+```{r setup}
+pacman::p_load(tidyverse, ggthemes, showtext, patchwork)
+sysfonts::font_add_google("Noto Sans JP", "noto")
+showtext::showtext_auto()
+options(scipen = 999) # 指数表記（1e+06など）を無効にする
+```
+
+```{r helpers, include = FALSE}
+fp <- function(x) sprintf("%+.2f%%", 100 * x) # 割合を符号付きパーセントで表示
+ft <- function(x) sprintf("%+.2f", x)         # t値を符号付き小数で表示
+fmt_n <- function(x) format(x, big.mark = ",") # 桁区切り
+```
+
+### 必要なもの（3つ）
+
+#### ① R と Positron（インストール済み）
+
+- すでにインストール済みのはずです
+- **Positron を開き、`presemi_09.R` を新規作成**して保存
+- コンソールに `R version ...` と表示されればOK
+
+#### ② tidyverse パッケージ
+
+初回は `pacman` をインストールしてから、`tidyverse` を読み込みます：
+
+```{r}
+#| eval: false
+if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
+pacman::p_load(tidyverse)
+```
+
+#### ③ データファイル（2つ）
+
+授業プラットフォームからダウンロードし、`data/` フォルダに2つのCSVを置きます。
+
+```{r load_data}
+stock <- read_csv("data/ch05_stock_data.csv", show_col_types = FALSE)
+fin   <- read_csv("data/ch04_financial_data.csv", show_col_types = FALSE)
+glimpse(stock)
+glimpse(fin)
+```
+
+**2つのデータファイル**（どちらも `firm_ID` と `year` を共有するので、結合できます）：
+
+| ファイル | 中身 | 単位 | 行数 |
+| :--- | :--- | :--- | :--- |
+| `ch05_stock_data.csv` | 株価データ（1社1月＝1行） | 円 | `r fmt_n(nrow(stock))` 行 |
+| `ch04_financial_data.csv` | 財務データ（1社1年＝1行） | 百万円 | `r fmt_n(nrow(fin))` 行 |
+
+- **`ch05`（株価）**：`r fmt_n(n_distinct(stock$firm_ID))` 社 × 72か月（2015年1月〜2020年12月）。`stock_price`（株価）・`DPS`（配当）・`adjustment_coefficient`（分割・併合の調整係数）など
+- **`ch04`（財務）**：`r fmt_n(n_distinct(fin$firm_ID))` 社 × 2015–2020年。`X` は**当期利益**（黒字＝Good、赤字＝Bad）で、演習Bの「決算イベント」に使い
+
+:::{.column-margin}
+**`adjustment_coefficient`（調整係数）とは？**（Day8 で復習）
+
+株式の分割・併合があった月だけ `1` 以外になります。`1.2` は「旧株1株が新株1.2株になった（6分割5）」、`0.1` は「旧株10株が新株1株になった（10併合1）」という意味です。今回のデータでは**分割（`> 1`）が169社・月**、併合（`< 1`）が98社・月あります。演習Dの「株式分割イベント」に使います。
+:::
+
+### ワークスペースの準備
+
+Positron で、**`presemi_09.R` と `data/` フォルダが同じ階層**になるように作業ディレクトリを設定します。
+
+```{r}
+# プロジェクトフォルダ（presemi_09.R と data/ が同じ階層）に移動
+# setwd("~/presemi_2026_09")  # ← 自分のパスに置き換え
+```
+
+- 左の **Files** パネルで `data/ch05_stock_data.csv` と `data/ch04_financial_data.csv` が見えることを確認
+- **今日のコードは3つのブロック**で構成されます：
+
+| ブロック | 内容 | 演習ごとに |
+| :--- | :--- | :--- |
+| **① 共通ブロック** | データ読み込み → リターン `R` → AR | **毎回同じ**（先頭に1回だけ） |
+| **② イベント特定**（Step 1） | いつ・どの企業で何が起きたか | **書き換える** |
+| **③ CAR計算**（Step 2+5） | 相対月数 → CAR | ほぼ同じ（`events` の名前だけ変える） |
+
+> **演習のたびに「②イベント特定ブロック」だけ書き換え**ればOK！共通ブロックとCAR計算ブロックはそのままです。
+
+### 共通ブロック：データ読み込み → リターン → AR
+
+```{r common_block}
+# ============================================================
+# 共通ブロック（presemi_09.R の先頭に1回だけ貼り付け・実行）
+# ============================================================
+library(tidyverse)
+
+# --- データ読み込み ---
+stock <- read_csv("data/ch05_stock_data.csv", show_col_types = FALSE)
+fin   <- read_csv("data/ch04_financial_data.csv", show_col_types = FALSE)
+
+# --- Step 3: 株式リターン R（分割・配当調整済み） ---
+stock_ret <- stock |>
+    arrange(firm_ID, month_ID) |>
+    group_by(firm_ID) |>
+    mutate(R = (stock_price * adjustment_coefficient + DPS) / lag(stock_price) - 1) |>
+    ungroup()
+
+# --- Step 4: 市場リターン R_m（等加重平均）と異常リターン AR ---
+mkt <- stock_ret |>
+    filter(!is.na(R)) |>
+    group_by(month_ID) |>
+    summarise(R_m = mean(R, na.rm = TRUE), .groups = "drop")
+
+stock_ar <- stock_ret |>
+    left_join(mkt, by = "month_ID") |>
+    mutate(AR = R - R_m)
+
+cat("共通ブロック完了！ stock_ar の行数:", nrow(stock_ar), "\n")
+```
+
+このブロックの各ステップを、1行ずつ見ていきます。
+
+**Step 3：株式リターン $R$**
+
+$$
+R_{i,t} = \frac{P_{i,t} \times adj_{i,t} + DPS_{i,t}}{P_{i,t-1}} - 1
+$$
+
+- `arrange(firm_ID, month_ID)`：各社を**時系列順**に並べる（`lag()` が正しく動くために必須）
+- `group_by(firm_ID)`：`lag()` が**社ごとに**前月を取りに来るようにする（社をまたいでずらさない）
+- `stock_price * adjustment_coefficient`：**株式分割・併合を調整**（旧株1株あたりの新株数で株価を補正）
+- `+ DPS`：**配当をリターンに含める**（配当を無視すると、配当月のリターンを過小評価する）
+- `/ lag(stock_price) - 1`：前月株価で割って1を引く
+
+:::{.column-margin}
+**なぜ `arrange()` の順番が重要か？**
+
+`lag(DPS)` や `lag(stock_price)` は「**そのグループの前の行**」を取りに来ます。もし `arrange()` を忘れると、行が時系列順になく、`lag()` が「前月」ではなく「別の月」を指してしまいます。**`group_by()` の前に必ず `arrange(時系列順)`** を入れるのが鉄則です。
+:::
+
+**Step 4：市場リターン $R_m$ と異常リターン $AR$**
+
+- `mkt`：各月の**全株式リターンの等加重平均**（＝最簡の「市場リターン」）。`filter(!is.na(R))` で最初の月（前月株価が無く `R` が NA）を除外
+- `stock_ar`：`left_join(mkt, by = "month_ID")` で各社各月の `R_m` を付与し、`AR = R - R_m` を計算
+
+```{r check_ar}
+stock_ar |>
+    filter(firm_ID == 1, between(month_ID, 28, 31)) |>
+    select(firm_ID, year, month, R, R_m, AR) |>
+    round(4) |>
+    knitr::kable()
+```
+
+このブロックを**一度実行**しておくと、`stock_ar`（全企業・全月の AR）が準備でき、その後の各演習では**「イベント特定 → CAR計算」だけで済みます**（`stock_ar` の行は `r fmt_n(nrow(stock_ar))` 行、うち最初の月など `R` が NA の `r fmt_n(sum(is.na(stock_ar$AR)))` 行を除く）。
+
+---
+
+## 復習：イベント・スタディの5ステップ
+
+Day8 で学んだ5ステップを、R 関数と共にもう一度整理します。
+
+| ステップ | やること | 主なR関数 |
+| :--- | :--- | :--- |
+| **1. イベント特定** | いつ・どの企業で何が起きたか | `filter()` + `lag()` + `case_when()` |
+| **2. 相対月数 τ** | 時間を「イベントから何か月前・後」で表す | `mutate()` |
+| **3. 株式リターン** | 各社・各月の $R$ を計算（分割・配当調整済み） | `lag()` |
+| **4. 異常リターン AR** | 「本来のリターン」（市場リターン）を引く | `left_join()` + `mutate()` |
+| **5. 累積異常リターン CAR** | AR を積み上げてイベント前後の反応を可視化 | `group_by()` + `cumsum()` |
+
+> **Step 3・4（リターン・AR）は共通ブロックで済んでいる**ので、今日の演習で書くのは **Step 1（イベント特定）** と **Step 2+5（相対月数 → CAR）** です。
+
+:::{.column-margin}
+**月次データなので「月単位」**
+
+実際のイベント・スタディは**日次データ**で行うのが普通で、イベント・ウィンドウも $[-1, +1]$ の3日などがよく使われます。ただし**ロジックは全く同じ**です。今回は月次データなので、**相対月数 $\tau \in [-6, +6]$**（イベント月を中心に前後6か月）で進めます。
+:::
+
+---
+
+## 第1部：6月配当の増配・据置・減配（一緒に実装）
+
+まずは教員と一緒に、**6月（中間）配当の増減**をイベントとして5ステップを実装します。
+
+### Step 1：6月配当の「増配・据置・減配」を特定する
+
+```{r step1}
+# Step 1: 6月配当の増配・据置・減配を特定
+events <- stock |>
+    filter(month == 6) |>              # ① まず6月だけに絞り込む
+    arrange(firm_ID, year) |>          # ② 各社を年順に並べる
+    group_by(firm_ID) |>               # ③ 社ごとに
+    mutate(
+        prev_DPS = lag(DPS),           # ④ 前年の6月DPS（＝「前の行」）
+        cat = case_when(
+            is.na(prev_DPS) ~ NA_character_,   # 前年データ無し（2015年）
+            DPS > prev_DPS ~ "増配",
+            DPS < prev_DPS ~ "減配",
+            TRUE ~ "据置"
+        )
+    ) |>
+    ungroup() |>
+    filter(!is.na(cat)) |>
+    select(firm_ID, event_month = month_ID, cat)
+
+count(events, cat)
+```
+
+**結果**：計 **`r fmt_n(sum(count(events, cat)$n))` 件**（増配 `r fmt_n(2632)` ・ 据置 `r fmt_n(2335)` ・ 減配 `r fmt_n(1438)`）のイベントが特定できました。
+
+:::{.column-margin}
+**なぜ `filter(month == 6)` を「先に」するのか？**
+
+このコードの肝です。まず `filter(month == 6)` で**6月だけ**に絞ると、1社あたりの行は「年1行（2015年6月、2016年6月、…）」になります。この状態で `arrange(firm_ID, year)` + `group_by(firm_ID)` + `lag(DPS)` をすると、`lag()` が「**前年の6月DPS**」を取りに来てくれます。
+
+つまり、**月次データを「年次に見立てる」ことで、`lag()` を前年比較に使える**というテクニックです。もし `filter` をしないと、`lag(DPS)` は「前月（5月）」を指してしまいます（5月は `DPS = 0` なので、すべて「減配」になってしまいます！）。
+
+**2015年**は前年データが無いので `prev_DPS = NA` → そのイベントは `filter(!is.na(cat))` で除外。そのためイベントは**2016〜2020年の5年分**です。
+:::
+
+### Step 2 + 5：相対月数を作り、CAR を計算する
+
+Step 3・4（リターン・AR）は共通ブロックで済んでいるので、ここでは**イベント表 `events` と `stock_ar` を結合**して、相対月数 $\tau \in [-6, +6]$ で **CAR を計算**します。
+
+```{r step25}
+# Step 2 + 5: イベントとARを結合し、相対月数でCARを計算
+es <- events |>
+    left_join(
+        stock_ar |> select(firm_ID, month_ID, AR),
+        by = "firm_ID",
+        relationship = "many-to-many"
+    ) |>
+    mutate(rel_t = month_ID - event_month) |>   # Step 2: 相対月数 τ
+    filter(between(rel_t, -6, 6), !is.na(AR))  # イベント前後6か月
+
+car_sum <- es |>
+    group_by(cat, rel_t) |>
+    summarise(n = n(), mean_AR = mean(AR), .groups = "drop") |>
+    group_by(cat) |>
+    arrange(rel_t) |>
+    mutate(CAR = cumsum(mean_AR)) |>   # Step 5: 累積
+    ungroup()
+```
+
+- **`relationship = "many-to-many"`**：`events` 側は1社が複数年にイベントを持ち、`stock_ar` 側も1社が複数月の株価を持つため、**明示的に指定**が必要です（指定しないと dplyr が警告を出して結合を中止します）
+- **`rel_t = month_ID - event_month`**：各月の `month_ID` からイベント月の `event_month` を引くと、**「イベントから何か月前・後か」**（相対月数 τ）が得られる
+- **`filter(between(rel_t, -6, 6))`**：各イベントの**前後6か月（計13か月）**だけを切り出す
+- **`cumsum(mean_AR)`**：各区分の平均 AR を**時間順に足し上げて** CAR を作る（`arrange(rel_t)` の後に `cumsum()`）
+
+### 結果：増配・据置・減配の CAR をグラフで見る
+
+```{r car_plot, fig.width = 9, fig.height = 5.5}
+car_sum |>
+    mutate(cat = factor(cat, levels = c("増配", "据置", "減配"))) |>
+    ggplot(aes(x = rel_t, y = CAR, colour = cat)) +
+    geom_hline(yintercept = 0, colour = "grey50") +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+    geom_line(linewidth = 1.5) +
+    geom_point(size = 3) +
+    scale_x_continuous(breaks = -6:6) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+    scale_colour_manual(values = c("増配" = "#e3439e", "据置" = "grey50", "減配" = "#879dde")) +
+    labs(
+        title = "6月期末配当の変化（増配・据置・減配）をめぐる累積異常リターン（CAR）",
+        x = "相対月数 τ（0 ＝ 6月配当月）",
+        y = "平均累積異常リターン（CAR）",
+        colour = NULL
+    ) +
+    theme_minimal(base_family = "noto") +
+    theme(legend.position = "top")
+```
+
+**読み方**（等権市場リターンを正常リターンとする場合）：
+
+- **増配**：$\tau=0$ で `r fp(0.0278)` → $\tau=+6$ で `r fp(0.0381)` と**上昇**
+- **減配**：$\tau=0$ で `r fp(-0.0481)` → $\tau=+6$ で `r fp(-0.0683)` と**下落**
+- **据置**：ほぼ0のままだ（`r fp(-0.0055)` → `r fp(-0.0076)`。配当が変わらなければ市場は反応しない）
+- **注目**：3本が「ワニの口（crocodile mouth）」のように**綺麗に開いた**こと、そして $\tau = 0$ より**前から動き始めている**こと（5月の決算発表での織り込み）
+
+:::{.column-margin}
+**「ワニの口」がイベント・スタディの威力**
+
+増配（上）・据置（ほぼ0）・減配（下）の3本が、イベント月を境に分かれていく様子が、**「配当の変化という情報に株価が反応した」**ことの直接的な証拠です。しかも、6月（$\tau=0$）で突然動くのではなく、**それ以前からじわじわ織り込まれ**、イベント後も少しドリフトしています（PEAD に似た現象）。
+:::
+
+### Step 6（おまけ）：CAR は統計的に有意か？（t検定）
+
+「増配の CAR が $+3.8\%$」は、**運が良かっただけ**かもしれません。平均 CAR が統計的にゼロと異なるかを **t検定** で確認します。
+
+$$
+t = \frac{\overline{CAR}}{s / \sqrt{n}} \qquad \left( \overline{CAR}: \text{イベントごとのCARの平均},\ s: \text{標準偏差},\ n: \text{イベント数} \right)
+$$
+
+$|t| > 1.96$（5%有意水準、大標本）なら「ゼロと異なる」と判断します。
+
+```{r step6}
+# Step 6: イベントごとのCARからt検定
+car_test <- es |>
+    group_by(firm_ID, event_month, cat) |>   # 1イベントごとに集計
+    summarise(CAR = sum(AR), .groups = "drop") |>
+    group_by(cat) |>
+    summarise(
+        n = n(),
+        mean_CAR = mean(CAR),
+        SE = sd(CAR) / sqrt(n()),
+        t = mean_CAR / SE,
+        sig = ifelse(abs(t) > 1.96, "有意(5%)", "有意でない"),
+        .groups = "drop"
+    ) |>
+    mutate(mean_CAR = fp(mean_CAR), t = ft(t))
+
+print(car_test)
+```
+
+**結果**：
+
+- **増配**：$t = $ `r ft(6.54)` → **有意**（市場は増配を高く評価）
+- **減配**：$t = $ `r ft(-9.95)` → **有意**（市場は減配を厳しく懲罰）
+- **据置**：$t = $ `r ft(-1.25)` → **有意でない**（何もしなければ反応なし）
+
+> **注目**：増配（$+3.81\%$）と減配（$-6.83\%$）を比べると、**減配（＝損失）のほうが反応が大きい**です。この「非対称性」は、Day8 で学んだ**損失回避**の資本市場での現れです（第2部の演習でさらに確認します）。
+
+---
+
+## 第2部：演習A〜D（解答付き）
+
+ここからは、**別のイベント**に5ステップを適用する演習です。各演習は**12分**（予想2分 → 実装7分 → 解釈3分）。
+
+**共通ルール**：
+
+- `stock`・`stock_ret`・`mkt`・`stock_ar` は**共通ブロックで作っているので、そのまま使う**
+- 各演習で書き換えるのは **イベント特定（Step 1）だけ**
+- CAR計算（Step 2+5）のコードも**そのまま**（`events` の名前だけ変える）
+
+> 各演習に「完成コード」と「実際の結果」を載せます。**まずは自力で書いてから**、ここと照合してください。
+
+### 演習A：12月の中間配当で CAR を再現する
+
+**Step 1 の `filter(month == 6)` を `filter(month == 12)` に変えるだけ！**
+
+```{r ex_a}
+# 演習A: 12月の期末配当（month == 12）
+events_dec <- stock |>
+    filter(month == 12) |>              # ← ここを 6 から 12 に変更！
+    arrange(firm_ID, year) |>
+    group_by(firm_ID) |>
+    mutate(
+        prev_DPS = lag(DPS),
+        cat = case_when(
+            is.na(prev_DPS) ~ NA_character_,
+            DPS > prev_DPS ~ "増配",
+            DPS < prev_DPS ~ "減配",
+            TRUE ~ "据置"
+        )
+    ) |>
+    ungroup() |>
+    filter(!is.na(cat)) |>
+    select(firm_ID, event_month = month_ID, cat)
+
+count(events_dec, cat)
+```
+
+**結果**：増配 `r fmt_n(2646)` ・ 据置 `r fmt_n(2319)` ・ 減配 `r fmt_n(1440)`（計 `r fmt_n(6405)` 件）。6月とほぼ同じ規模です。
+
+第1部の CAR計算コードを `events_dec` に合わせて書き換えると（`es_dec` → `car_dec`）：
+
+```{r ex_a_car, fig.width = 9, fig.height = 5.5}
+es_dec <- events_dec |>
+    left_join(stock_ar |> select(firm_ID, month_ID, AR), by = "firm_ID", relationship = "many-to-many") |>
+    mutate(rel_t = month_ID - event_month) |>
+    filter(between(rel_t, -6, 6), !is.na(AR))
+
+car_dec <- es_dec |>
+    group_by(cat, rel_t) |>
+    summarise(mean_AR = mean(AR), .groups = "drop") |>
+    group_by(cat) |>
+    arrange(rel_t) |>
+    mutate(CAR = cumsum(mean_AR)) |>
+    ungroup()
+
+car_dec |>
+    mutate(cat = factor(cat, levels = c("増配", "据置", "減配"))) |>
+    ggplot(aes(x = rel_t, y = CAR, colour = cat)) +
+    geom_hline(yintercept = 0, colour = "grey50") +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+    geom_line(linewidth = 1.5) +
+    geom_point(size = 3) +
+    scale_x_continuous(breaks = -6:6) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+    scale_colour_manual(values = c("増配" = "#e3439e", "据置" = "grey50", "減配" = "#879dde")) +
+    labs(
+        title = "12月（期末）配当変更時の累積異常リターン（CAR）",
+        x = "相対月数 τ（0 ＝ 12月配当月）",
+        y = "平均累積異常リターン（CAR）",
+        colour = NULL
+    ) +
+    theme_minimal(base_family = "noto") +
+    theme(legend.position = "top")
+```
+
+| 区分 | 6月 τ=0 | 6月 τ=+6 | 12月 τ=0 | 12月 τ=+6 |
+| :--- | :--- | :--- | :--- | :--- |
+| 増配 | `r fp(0.0278)` | `r fp(0.0381)` | `r fp(0.0150)` | `r fp(0.0098)` |
+| 据置 | `r fp(-0.0055)` | `r fp(-0.0076)` | `r fp(-0.0039)` | `r fp(-0.0078)` |
+| 減配 | `r fp(-0.0481)` | `r fp(-0.0683)` | `r fp(-0.0257)` | `r fp(-0.0218)` |
+
+**解釈**：
+
+- **6月と12月で方向は同じ**（増配＝上昇、減配＝下落、据置＝ほぼ0）
+- ただし、**12月の反応は6月より小さい**（例：増配は6月で `r fp(0.0278)` に対し、12月は `r fp(0.0150)` と約半分）
+- 配当の**変更幅**自体は6月・12月でほぼ同じなので、反応の差は**タイミング（中間 vs 期末）**や、年末の市場環境の違いに求めるのが自然
+
+:::{.column-margin}
+**サンプルの端（τ=+6）に注意**
+
+2020年12月のイベントは、$+6$か月先がサンプル（2020年12月）の範囲外になるため、$\tau=+6$ の CAR は2015〜2019年のイベントのみで計算されます。これは「ウィンドウの端でサンプルが減少する」という、イベント・スタディで常に付きまとう問題です。
+:::
+
+### 演習B：3月決算（Good/Bad News）で CAR を計算する
+
+**今回は `ch04_financial_data.csv`（財務データ）を使います！** 利益 `X` の**符号**（黒字＝Good、赤字＝Bad）でイベントを分けます。
+
+```{r ex_b}
+# 演習B: 3月決算のGood/Bad News（利益の符号）
+events_earn <- fin |>
+    mutate(
+        event_month = (year - 2015) * 12 + 3,   # 3月 = 各年の第3月（month_ID）
+        cat = case_when(
+            X > 0 ~ "Good",
+            X < 0 ~ "Bad",
+            TRUE ~ NA_character_
+        )
+    ) |>
+    filter(!is.na(cat)) |>
+    select(firm_ID, event_month, cat)
+
+count(events_earn, cat)
+```
+
+**結果**：Good（黒字）`r fmt_n(7287)` ・ Bad（赤字）`r fmt_n(633)`。
+
+> **`event_month = (year - 2015) * 12 + 3`**：財務データは年次なので `month_ID` がありません。2015年を基準に、**「その年の3月」の `month_ID`** を計算しています（2015年 → 3、2020年 → 63）。
+
+`events_earn` を `stock_ar` と結合し、第1部と同じ方法で CAR を計算します：
+
+```{r ex_b_car, fig.width = 9, fig.height = 5.5}
+es_earn <- events_earn |>
+    left_join(stock_ar |> select(firm_ID, month_ID, AR), by = "firm_ID", relationship = "many-to-many") |>
+    mutate(rel_t = month_ID - event_month) |>
+    filter(between(rel_t, -6, 6), !is.na(AR))
+
+car_earn <- es_earn |>
+    group_by(cat, rel_t) |>
+    summarise(mean_AR = mean(AR), .groups = "drop") |>
+    group_by(cat) |>
+    arrange(rel_t) |>
+    mutate(CAR = cumsum(mean_AR)) |>
+    ungroup()
+
+car_earn |>
+    mutate(cat = factor(cat, levels = c("Good", "Bad"))) |>
+    ggplot(aes(x = rel_t, y = CAR, colour = cat)) +
+    geom_hline(yintercept = 0, colour = "grey50") +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+    geom_line(linewidth = 1.5) +
+    geom_point(size = 3) +
+    scale_x_continuous(breaks = -6:6) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+    scale_colour_manual(values = c("Good" = "#e3439e", "Bad" = "#879dde")) +
+    labs(
+        title = "3月決算のGood/Bad News（利益の符号）をめぐる累積異常リターン（CAR）",
+        x = "相対月数 τ（0 ＝ 3月決算月）",
+        y = "平均累積異常リターン（CAR）",
+        colour = NULL
+    ) +
+    theme_minimal(base_family = "noto") +
+    theme(legend.position = "top")
+```
+
+**結果**：Good（黒字）は $\tau=+6$ で `r fp(0.0034)`（ほぼ0）、Bad（赤字）は `r fp(-0.0335)` と**下落**。
+
+:::{.column-margin}
+**損失回避を思い出す**
+
+Day8 で学んだように、**損失の痛みは利得の喜びの約2〜2.5倍**です。ここでも、**赤字（損失）の下落**は大きく、**黒字（利得）の上昇**はほぼない、という**非対称性**が見えます。
+:::
+
+### 演習C：CAR を t検定で検証する（Day8 の「次回」を完了）
+
+**演習A・B の結果を、第1部の Step 6（t検定）コードで検証**します。ここでは演習B（3月決算）を検定します。
+
+```{r ex_c}
+# 演習C: 演習B（3月決算）のCARをt検定で検証
+car_test_earn <- es_earn |>
+    group_by(firm_ID, event_month, cat) |>
+    summarise(CAR = sum(AR), .groups = "drop") |>
+    group_by(cat) |>
+    summarise(
+        n = n(),
+        mean_CAR = mean(CAR),
+        SE = sd(CAR) / sqrt(n()),
+        t = mean_CAR / SE,
+        sig = ifelse(abs(t) > 1.96, "有意(5%)", "有意でない"),
+        .groups = "drop"
+    ) |>
+    mutate(mean_CAR = fp(mean_CAR), t = ft(t))
+
+print(car_test_earn)
+```
+
+**結果**：
+
+- **Bad News（赤字）**：$t \approx $ `r ft(-2.39)` → **有意**（市場は赤字に反応）
+- **Good News（黒字）**：$t \approx $ `r ft(0.92)` → **有意でない**（黒字だけでは株価は動かない）
+
+> この**非対称性**（赤字だけが有意、黒字は無意味）は、Day8 で学んだ**損失回避**と完全に整合します。「**赤字になること**」への市場の強い反応が、損失回避の資本市場における現れです。
+
+演習A（12月配当）にも同じ検定を適用すると：
+
+```{r ex_c_dec}
+car_test_dec <- es_dec |>
+    group_by(firm_ID, event_month, cat) |>
+    summarise(CAR = sum(AR), .groups = "drop") |>
+    group_by(cat) |>
+    summarise(
+        n = n(),
+        mean_CAR = mean(CAR),
+        SE = sd(CAR) / sqrt(n()),
+        t = mean_CAR / SE,
+        sig = ifelse(abs(t) > 1.96, "有意(5%)", "有意でない"),
+        .groups = "drop"
+    ) |>
+    mutate(mean_CAR = fp(mean_CAR), t = ft(t))
+
+print(car_test_dec)
+```
+
+**結果**：増配 $t \approx $ `r ft(2.06)`（有意）・据置 $t \approx $ `r ft(-1.20)`（無）・減配 $t \approx $ `r ft(-3.29)`（有意）。6月と同じパターンですが、**反応は6月より小さい**（増配 $+1.10\%$ vs 6月 $+3.81\%$）。
+
+### 演習D（チャレンジ）：株式分割イベントの CAR
+
+**`adjustment_coefficient > 1`（株式分割）の月をイベント**として特定します。分割は増配・減配のような「増減」がないため、**単一の区分**で扱います。
+
+```{r ex_d}
+# 演習D: 株式分割イベント（adjustment_coefficient > 1）
+events_split <- stock |>
+    filter(adjustment_coefficient > 1) |>   # 株式分割の月
+    select(firm_ID, event_month = month_ID) |>
+    mutate(cat = "株式分割")
+
+count(events_split, cat)
+```
+
+**結果**：株式分割は `r fmt_n(169)` 社・月（`r n_distinct(events_split$firm_ID)` 社）。
+
+CAR を計算すると：
+
+```{r ex_d_car, fig.width = 9, fig.height = 5.5}
+es_split <- events_split |>
+    left_join(stock_ar |> select(firm_ID, month_ID, AR), by = "firm_ID", relationship = "many-to-many") |>
+    mutate(rel_t = month_ID - event_month) |>
+    filter(between(rel_t, -6, 6), !is.na(AR))
+
+car_split <- es_split |>
+    group_by(cat, rel_t) |>
+    summarise(n = n(), mean_AR = mean(AR), .groups = "drop") |>
+    group_by(cat) |>
+    arrange(rel_t) |>
+    mutate(CAR = cumsum(mean_AR)) |>
+    ungroup()
+
+car_split |>
+    ggplot(aes(x = rel_t, y = CAR)) +
+    geom_hline(yintercept = 0, colour = "grey50") +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "#282A36") +
+    geom_line(linewidth = 1.5, colour = "#e3439e") +
+    geom_point(size = 3, colour = "#e3439e") +
+    scale_x_continuous(breaks = -6:6) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+    labs(
+        title = "株式分割時の累積異常リターン（CAR）",
+        x = "相対月数 τ（0 ＝ 分割月）",
+        y = "平均累積異常リターン（CAR）"
+    ) +
+    theme_minimal(base_family = "noto")
+```
+
+**結果**：CAR は $\tau=0$ で `r fp(0.0122)`、$\tau=+6$ で `r fp(0.0171)` と**緩やかに上昇**します。
+
+:::{.column-margin}
+**株式分割は企業価値を変えない**
+
+株式分割は「1株を何株かに分ける」だけの**機械的なイベント**で、企業価値自体は変わりません（リターンの計算式が `adjustment_coefficient` で調整しているのはこのため）。効率的市場では、分割そのものから AR は生じないはずです。
+
+t検定をしてみると $t \approx $ `r ft(0.65)` と**有意でない**です。つまり、この緩やかなプラスは「分割のニュース」の情報というより、**分割する企業はやや小規模企業で、このサンプルでは小規模株が平均的に高リターン（サイズ効果）**だからと解釈するのが自然です。
+:::
+
+### イベント特定の「型」まとめ（チートシート）
+
+演習で迷ったら、この3つの「型」を参考にしてください。**書き換えるのは `filter()` の条件と `case_when()` の区分だけ**です。
+
+**① 配当イベント**（`ch05_stock_data.csv`、6月 or 12月）：
+
+```{r}
+#| eval: false
+events <- stock |>
+    filter(month == 6) |>          # 12月なら 12
+    arrange(firm_ID, year) |>
+    group_by(firm_ID) |>
+    mutate(
+        prev_DPS = lag(DPS),
+        cat = case_when(
+            is.na(prev_DPS) ~ NA_character_,
+            DPS > prev_DPS ~ "増配",
+            DPS < prev_DPS ~ "減配",
+            TRUE ~ "据置"
+        )
+    ) |>
+    ungroup() |>
+    filter(!is.na(cat)) |>
+    select(firm_ID, event_month = month_ID, cat)
+```
+
+**② 決算イベント**（`ch04_financial_data.csv`、3月）：
+
+```{r}
+#| eval: false
+events_earn <- fin |>
+    mutate(
+        event_month = (year - 2015) * 12 + 3,
+        cat = case_when(
+            X > 0 ~ "Good",
+            X < 0 ~ "Bad",
+            TRUE ~ NA_character_
+        )
+    ) |>
+    filter(!is.na(cat)) |>
+    select(firm_ID, event_month, cat)
+```
+
+**③ 株式分割イベント**（`ch05_stock_data.csv`）：
+
+```{r}
+#| eval: false
+events_split <- stock |>
+    filter(adjustment_coefficient > 1) |>
+    select(firm_ID, event_month = month_ID) |>
+    mutate(cat = "株式分割")
+```
+
+> **CAR計算はすべて同じ**：イベント表を `stock_ar` と `many-to-many` 結合 → `rel_t = month_ID - event_month` → `filter(between(rel_t, -6, 6))` → `group_by(cat, rel_t)` で平均 AR → `cumsum()` で CAR。
+
+---
+
+## 結果のまとめ：損失回避の観点から
+
+4つの演習の結果を、1つの表にまとめます（CAR は $\tau=+6$ の値）。
+
+| イベント | CAR（$\tau=+6$） | t値 | 有意性 |
+| :--- | :--- | :--- | :--- |
+| 増配（6月） | `r fp(0.0381)` | `r ft(6.54)` | **有意** |
+| 据置（6月） | `r fp(-0.0076)` | `r ft(-1.25)` | 有意でない |
+| 減配（6月） | `r fp(-0.0683)` | `r ft(-9.95)` | **有意** |
+| 増配（12月） | `r fp(0.0098)` | `r ft(2.06)` | **有意** |
+| 減配（12月） | `r fp(-0.0218)` | `r ft(-3.29)` | **有意** |
+| Good News（3月） | `r fp(0.0034)` | `r ft(0.92)` | 有意でない |
+| Bad News（3月） | `r fp(-0.0335)` | `r ft(-2.39)` | **有意** |
+| 株式分割 | `r fp(0.0171)` | `r ft(0.65)` | 有意でない |
+
+**共有する問い**：
+
+1. **配当**：増配・減配が有意、据置は無意味 → 市場は「**配当の変化**」に反応
+2. **決算**：Bad News（赤字）のみ有意 → **損失回避**の資本市場での現れ
+3. **株式分割**：企業価値を変えないのに（有意でない）緩やかにプラス → 「シグナル」としての情報内容、あるいはサイズ効果
+
+:::{.column-margin}
+**共通する結論：損失（悪材料）への反応が強い**
+
+- **6月配当**：増配 $+3.81\%$ vs 減配 $-6.83\%$ → **減配（損失）の下落が2倍**
+- **3月決算**：Good（黒字）は有意でない vs Bad（赤字）$-3.35\%$ は有意 → **赤字だけが効く**
+
+この「**利得より損失に敏感**」というパターンは、Day8 で学んだ **損失回避（Loss Aversion：損失の痛みは利得の喜びの約2〜2.5倍）** と一致します。市場（投資家）も、プロスペクト理論のいうリスク主体として行動しているのです。
+:::
+
+---
+
+## まとめ
+
+### 今日おぼえたこと
+
+- **イベント・スタディの5ステップを R で実装**できた：
+  1. **イベント特定**（`filter` + `case_when` + `lag`）→ 2. **相対月数**（`rel_t = month_ID - event_month`）→ 3. **リターン**（`R`）→ 4. **AR**（`AR = R - R_m`）→ 5. **CAR**（`cumsum`）
+- **別のイベントに適用**できた：12月配当・3月決算（Good/Bad）・株式分割
+- **t検定**で CAR の有意性を確認：$t = \overline{CAR} / (s/\sqrt{n})$、$|t|>1.96$ で有意
+- **損失回避の資本市場での現れ**：
+  - 配当：増配・減配が有意、据置は反応なし（しかも減配の下落が大きい）
+  - 決算：**Bad News（赤字）のみ有意**（Good News は有意でない）→ 損失の痛みが利得の喜びより大きい
+
+### 関数のまとめ
+
+| 関数 | 用途 |
+| :--- | :--- |
+| `lag()` | 前月（前年）の値をずらして取得（prev_DPS、前月株価） |
+| `case_when()` | イベントの区分（増配・減配・据置／Good・Bad）を条件分岐で作る |
+| `left_join(relationship = "many-to-many")` | 各社の全月とイベントを結合してウィンドウを作る |
+| `between()` | イベント・ウィンドウ $\tau \in [-6, +6]$ を抽出 |
+| `group_by()` + `summarise()` | イベント群 × 相対月ごとに平均 AR を計算 |
+| `cumsum()` | AR を累積して CAR を計算 |
+| `sd()` / `sqrt()` | t検定の標準誤差 $s/\sqrt{n}$ を計算 |
+
+### 次回に向けて
+
+今日は**月次データ**で5ステップとt検定を実装しました。次回は、**日次データ**を使った本格的なイベント・スタディに進みます。
+
+- **推定ウィンドウとイベント・ウィンドウの設計**（例：推定 $[-250, -11]$ 日、イベント $[-1, +1]$ 日）
+- **市場モデル（Market Model）の $\beta$ 推定**（等権平均ではなく、各社の $\alpha + \beta R_m$ を推定）
+- **より多くのイベント**：利益予想修正・自社株買い・M&A など
+

@@ -30,10 +30,10 @@ suppressMessages(library(tidyverse))
 suppressMessages(library(patchwork))
 # スライドの図で日本語が □ にならないようにする（教員側の描画設定）
 if (.Platform$OS.type == "windows") {
-    grDevices::windowsFonts(jp = grDevices::windowsFont("Meiryo"))
-    theme_set(theme_minimal(base_family = "jp", base_size = 15))
+  grDevices::windowsFonts(jp = grDevices::windowsFont("Meiryo"))
+  theme_set(theme_minimal(base_family = "jp", base_size = 15))
 } else {
-    theme_set(theme_minimal(base_family = "Hiragino Sans", base_size = 15))
+  theme_set(theme_minimal(base_family = "Hiragino Sans", base_size = 15))
 }
 options(pillar.print_max = 6, pillar.print_min = 6, width = 110)
 fmt_n <- function(x) format(x, big.mark = ",")
@@ -47,14 +47,16 @@ f2 <- function(x) sprintf("%.2f", x) # 小数第2位まで
 #| purl: false
 #| echo: false
 #| output: asis
-members <- c("イム", "上馬場", "中野", "井上", "井口", "佐藤", "内村", "北風",
-             "坂場", "大越", "尾形", "山中", "山田", "岡本", "川上", "木村",
-             "松永", "桐畑", "橋本", "永川", "泉", "田中", "白川", "草刈", "高杉")  # 25名
-n_desk <- 6                       # 机は縦2 × 横3
-set.seed(20261113)                # 座席を引き直すときは、この数字を変える
+members <- c(
+  "イム", "上馬場", "中野", "井上", "井口", "佐藤", "内村", "北風",
+  "坂場", "大越", "尾形", "山中", "山田", "岡本", "川上", "木村",
+  "松永", "桐畑", "橋本", "永川", "泉", "田中", "白川", "草刈", "高杉"
+) # 25名
+n_desk <- 6 # 机は縦2 × 横3
+set.seed(20261113) # 座席を引き直すときは、この数字を変える
 shuffled <- sample(members)
-desk_id  <- rep(seq_len(n_desk), length.out = length(shuffled))  # 4〜5名ずつに均等に配る
-seats    <- split(shuffled, desk_id)
+desk_id <- rep(seq_len(n_desk), length.out = length(shuffled)) # 4〜5名ずつに均等に配る
+seats <- split(shuffled, desk_id)
 
 cat('<div style="text-align:center; margin: 0.2em 0 0.5em; padding: 6px; background:#e7e2e2; border-radius:8px; font-weight:bold; color:#282A36;">前（スクリーン・教卓）</div>
 ')
@@ -65,11 +67,11 @@ for (i in seq_len(n_desk)) {
     '<div style="border:3px solid #8556c7; border-radius:12px; padding:10px 14px; background:#faf8fd;"><div style="font-weight:bold; color:#8556c7; font-size:0.95em; margin-bottom:6px;">机 %d（%d名）</div><div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px 10px; font-size:1.25em; font-weight:bold; color:#282A36; text-align:center;">%s</div></div>
 ',
     i, length(seats[[i]]),
-    paste0('<div style="background:#ffffff; border:1px solid #e7e2e2; border-radius:6px; padding:4px 0;">', seats[[i]], '</div>', collapse = "")
+    paste0('<div style="background:#ffffff; border:1px solid #e7e2e2; border-radius:6px; padding:4px 0;">', seats[[i]], "</div>", collapse = "")
   ))
 }
-cat('</div>
-')
+cat("</div>
+")
 ```
 
 ::: {.notes}
@@ -235,69 +237,69 @@ Durtschi and Easton (2005, JAR) "The totals and the ratios: earnings management 
 
 ```{r}
 df <- read_csv("data/merged_forecast_both_financial.csv",
-    col_types = cols(日経会社コード = col_character())
+  col_types = cols(日経会社コード = col_character())
 ) |>
-    rename(親会社利益 = "親会社株主に帰属する当期純利益（連結）／当期利益（単独）［累計］") |>
-    mutate(
-        決算年 = as.integer(str_sub(決算期, 1, 4)),
-        決算月 = as.integer(str_sub(決算期, 6, 7))
-    ) |>
-    arrange(日経会社コード, 決算期) |>
-    group_by(日経会社コード) |>
-    mutate(
-        連続 = (決算年 - lag(決算年) == 1) & (決算月 == lag(決算月)),
-        期首資産 = if_else(連続, lag(資産合計), NA_real_),
-        前期利益 = if_else(連続, lag(親会社利益), NA_real_),
-        前期売上 = if_else(連続, lag(売上高), NA_real_),
-        前期営業利益 = if_else(連続, lag(営業利益), NA_real_),
-        前期経常利益 = if_else(連続, lag(経常利益), NA_real_)
-    ) |>
-    ungroup()
+  rename(親会社利益 = "親会社株主に帰属する当期純利益（連結）／当期利益（単独）［累計］") |>
+  mutate(
+    決算年 = as.integer(str_sub(決算期, 1, 4)),
+    決算月 = as.integer(str_sub(決算期, 6, 7))
+  ) |>
+  arrange(日経会社コード, 決算期) |>
+  group_by(日経会社コード) |>
+  mutate(
+    連続 = (決算年 - lag(決算年) == 1) & (決算月 == lag(決算月)),
+    期首資産 = if_else(連続, lag(資産合計), NA_real_),
+    前期利益 = if_else(連続, lag(親会社利益), NA_real_),
+    前期売上 = if_else(連続, lag(売上高), NA_real_),
+    前期営業利益 = if_else(連続, lag(営業利益), NA_real_),
+    前期経常利益 = if_else(連続, lag(経常利益), NA_real_)
+  ) |>
+  ungroup()
 ```
 
 ```{r}
 #| echo: false
 # 第6回で作った2つの関数を読み込んでおく
 hist_bd <- function(x, bw = 0.005, lim = 0.1, xlab = "") {
-    x <- x[!is.na(x) & abs(x) < lim]
-    tibble(bin = floor(x / bw)) |>
-        count(bin) |>
-        mutate(
-            mid = (bin + 0.5) * bw,
-            区分 = case_when(
-                bin == 0 ~ "ゼロの直後",
-                bin == -1 ~ "ゼロの直前",
-                TRUE ~ "その他"
-            )
-        ) |>
-        ggplot(aes(x = mid, y = n, fill = 区分)) +
-        geom_col(width = bw * 0.95) +
-        geom_vline(xintercept = 0, linetype = "dashed") +
-        scale_fill_manual(values = c(
-            "ゼロの直後" = "#e3439e", "ゼロの直前" = "#879dde",
-            "その他" = "grey75"
-        )) +
-        labs(x = xlab, y = "企業・年度数", fill = NULL)
+  x <- x[!is.na(x) & abs(x) < lim]
+  tibble(bin = floor(x / bw)) |>
+    count(bin) |>
+    mutate(
+      mid = (bin + 0.5) * bw,
+      区分 = case_when(
+        bin == 0 ~ "ゼロの直後",
+        bin == -1 ~ "ゼロの直前",
+        TRUE ~ "その他"
+      )
+    ) |>
+    ggplot(aes(x = mid, y = n, fill = 区分)) +
+    geom_col(width = bw * 0.95) +
+    geom_vline(xintercept = 0, linetype = "dashed") +
+    scale_fill_manual(values = c(
+      "ゼロの直後" = "#e3439e", "ゼロの直前" = "#879dde",
+      "その他" = "grey75"
+    )) +
+    labs(x = xlab, y = "企業・年度数", fill = NULL)
 }
 
 bd_test <- function(x, bw = 0.005, lim = 0.1) {
-    x <- x[!is.na(x) & abs(x) < lim]
-    n <- table(factor(floor(x / bw), levels = floor(-lim / bw):(floor(lim / bw) - 1)))
-    N <- sum(n)
-    p <- n / N
-    sdiff <- function(b) {
-        i <- as.character(b)
-        l <- as.character(b - 1)
-        r <- as.character(b + 1)
-        sd <- sqrt(N * p[i] * (1 - p[i]) + 0.25 * N * (p[l] + p[r]) * (1 - p[l] - p[r]))
-        unname((n[i] - (n[l] + n[r]) / 2) / sd)
-    }
-    tibble(
-        階級 = c("ゼロの直前", "ゼロの直後"),
-        度数 = as.integer(n[c("-1", "0")]),
-        期待度数 = c((n["-2"] + n["0"]) / 2, (n["-1"] + n["1"]) / 2),
-        標準化差分 = c(sdiff(-1), sdiff(0))
-    )
+  x <- x[!is.na(x) & abs(x) < lim]
+  n <- table(factor(floor(x / bw), levels = floor(-lim / bw):(floor(lim / bw) - 1)))
+  N <- sum(n)
+  p <- n / N
+  sdiff <- function(b) {
+    i <- as.character(b)
+    l <- as.character(b - 1)
+    r <- as.character(b + 1)
+    sd <- sqrt(N * p[i] * (1 - p[i]) + 0.25 * N * (p[l] + p[r]) * (1 - p[l] - p[r]))
+    unname((n[i] - (n[l] + n[r]) / 2) / sd)
+  }
+  tibble(
+    階級 = c("ゼロの直前", "ゼロの直後"),
+    度数 = as.integer(n[c("-1", "0")]),
+    期待度数 = c((n["-2"] + n["0"]) / 2, (n["-1"] + n["1"]) / 2),
+    標準化差分 = c(sdiff(-1), sdiff(0))
+  )
 }
 ```
 
@@ -311,20 +313,20 @@ bd_test <- function(x, bw = 0.005, lim = 0.1) {
 
 ```{r}
 d <- df |>
-    filter(決算月数 == 12, 期首資産 > 0, between(決算年, 2016, 2025)) |>
-    mutate(
-        # 基本の3変数（第6回）
-        利益率 = 親会社利益 / 期首資産,
-        利益増減率 = (親会社利益 - 前期利益) / 期首資産,
-        予想誤差率 = (純利益 - 予想純利益) / 期首資産,
-        # 追加設定①：段階別の予想誤差率（（実績 − 期初予想）÷ 期首資産）
-        売上予想誤差率 = (売上高 - 予想売上高) / 期首資産,
-        営業予想誤差率 = (営業利益 - 予想営業利益) / 期首資産,
-        経常予想誤差率 = (経常利益 - 予想経常利益) / 期首資産,
-        # 追加設定①b：段階別の利益率（実績 ÷ 期首資産）
-        営業利益率 = 営業利益 / 期首資産,
-        経常利益率 = 経常利益 / 期首資産
-    )
+  filter(決算月数 == 12, 期首資産 > 0, between(決算年, 2016, 2025)) |>
+  mutate(
+    # 基本の3変数（第6回）
+    利益率 = 親会社利益 / 期首資産,
+    利益増減率 = (親会社利益 - 前期利益) / 期首資産,
+    予想誤差率 = (純利益 - 予想純利益) / 期首資産,
+    # 追加設定①：段階別の予想誤差率（（実績 − 期初予想）÷ 期首資産）
+    売上予想誤差率 = (売上高 - 予想売上高) / 期首資産,
+    営業予想誤差率 = (営業利益 - 予想営業利益) / 期首資産,
+    経常予想誤差率 = (経常利益 - 予想経常利益) / 期首資産,
+    # 追加設定①b：段階別の利益率（実績 ÷ 期首資産）
+    営業利益率 = 営業利益 / 期首資産,
+    経常利益率 = 経常利益 / 期首資産
+  )
 ```
 
 ::: {.code-output}
@@ -340,11 +342,11 @@ d <- df |>
 
 ```{r}
 res_step <- bind_rows(
-    "1_売上高"   = bd_test(d$売上予想誤差率),
-    "2_営業利益" = bd_test(d$営業予想誤差率),
-    "3_経常利益" = bd_test(d$経常予想誤差率),
-    "4_当期純利益" = bd_test(d$予想誤差率),
-    .id = "段階"
+  "1_売上高" = bd_test(d$売上予想誤差率),
+  "2_営業利益" = bd_test(d$営業予想誤差率),
+  "3_経常利益" = bd_test(d$経常予想誤差率),
+  "4_当期純利益" = bd_test(d$予想誤差率),
+  .id = "段階"
 )
 ```
 
@@ -353,20 +355,28 @@ res_step <- bind_rows(
 #| fig-height: 3.5
 #| fig-width: 12
 res_step |>
-    ggplot(aes(x = 段階, y = 標準化差分, fill = 階級)) +
-    geom_col(position = position_dodge(width = 0.75), width = 0.65) +
-    geom_hline(yintercept = c(-1.96, 1.96), linetype = "dashed", colour = "grey40") +
-    geom_hline(yintercept = 0, colour = "#282A36") +
-    scale_fill_manual(values = c("ゼロの直前" = "#879dde", "ゼロの直後" = "#e3439e")) +
-    labs(x = "損益計算書の段階（すべて期首総資産で基準化、bw = 0.005）", y = "標準化差分", fill = NULL)
+  ggplot(aes(x = 段階, y = 標準化差分, fill = 階級)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.65) +
+  geom_hline(yintercept = c(-1.96, 1.96), linetype = "dashed", colour = "grey40") +
+  geom_hline(yintercept = 0, colour = "#282A36") +
+  scale_fill_manual(values = c("ゼロの直前" = "#879dde", "ゼロの直後" = "#e3439e")) +
+  labs(x = "損益計算書の段階（すべて期首総資産で基準化、bw = 0.005）", y = "標準化差分", fill = NULL)
 ```
 
 ```{r}
 #| echo: false
-z_sales <- res_step |> filter(段階 == "1_売上高", 階級 == "ゼロの直後") |> pull(標準化差分)
-z_op    <- res_step |> filter(段階 == "2_営業利益", 階級 == "ゼロの直後") |> pull(標準化差分)
-z_ord   <- res_step |> filter(段階 == "3_経常利益", 階級 == "ゼロの直後") |> pull(標準化差分)
-z_net   <- res_step |> filter(段階 == "4_当期純利益", 階級 == "ゼロの直後") |> pull(標準化差分)
+z_sales <- res_step |>
+  filter(段階 == "1_売上高", 階級 == "ゼロの直後") |>
+  pull(標準化差分)
+z_op <- res_step |>
+  filter(段階 == "2_営業利益", 階級 == "ゼロの直後") |>
+  pull(標準化差分)
+z_ord <- res_step |>
+  filter(段階 == "3_経常利益", 階級 == "ゼロの直後") |>
+  pull(標準化差分)
+z_net <- res_step |>
+  filter(段階 == "4_当期純利益", 階級 == "ゼロの直後") |>
+  pull(標準化差分)
 ```
 
 ::: {.code-output}
@@ -386,8 +396,8 @@ z_net   <- res_step |> filter(段階 == "4_当期純利益", 階級 == "ゼロ�
 #| fig-height: 4.2
 #| fig-width: 12
 (hist_bd(d$売上予想誤差率, xlab = "売上予想誤差率（（実績売上 − 予想売上）÷ 期首資産）") + theme(legend.position = "none")) +
-    (hist_bd(d$予想誤差率, xlab = "純利益予想誤差率（（実績純利益 − 予想純利益）÷ 期首資産）") + theme(legend.position = "none")) +
-    plot_annotation(title = "同じ企業の予想誤差でも、「売上高」と「当期純利益」でこれだけ形が違う")
+  (hist_bd(d$予想誤差率, xlab = "純利益予想誤差率（（実績純利益 − 予想純利益）÷ 期首資産）") + theme(legend.position = "none")) +
+  plot_annotation(title = "同じ企業の予想誤差でも、「売上高」と「当期純利益」でこれだけ形が違う")
 ```
 
 ::: {.columns}
@@ -441,27 +451,27 @@ tax_med
 
 # 中央値（31.8%）以下を「低負担率群」、中央値超を「高負担率群」に分割
 d_tax <- d |>
-    filter(!is.na(法人税等負担率)) |>
-    mutate(
-        税負担区分 = if_else(
-            法人税等負担率 <= tax_med,
-            "低負担率群（中央値以下）",
-            "高負担率群（中央値超）"
-        ) |> factor(levels = c("低負担率群（中央値以下）", "高負担率群（中央値超）"))
-    )
+  filter(!is.na(法人税等負担率)) |>
+  mutate(
+    税負担区分 = if_else(
+      法人税等負担率 <= tax_med,
+      "低負担率群（中央値以下）",
+      "高負担率群（中央値超）"
+    ) |> factor(levels = c("低負担率群（中央値以下）", "高負担率群（中央値超）"))
+  )
 ```
 
 ```{r}
 #| echo: false
 d_tax |>
-    group_by(税負担区分) |>
-    summarise(
-        行数 = n(),
-        負担率中央値 = median(法人税等負担率),
-        赤字割合 = round(mean(利益率 < 0, na.rm = TRUE), 3),
-        減益割合 = round(mean(利益増減率 < 0, na.rm = TRUE), 3),
-        予想未達割合 = round(mean(予想誤差率 < 0, na.rm = TRUE), 3)
-    )
+  group_by(税負担区分) |>
+  summarise(
+    行数 = n(),
+    負担率中央値 = median(法人税等負担率),
+    赤字割合 = round(mean(利益率 < 0, na.rm = TRUE), 3),
+    減益割合 = round(mean(利益増減率 < 0, na.rm = TRUE), 3),
+    予想未達割合 = round(mean(予想誤差率 < 0, na.rm = TRUE), 3)
+  )
 ```
 
 ::: {.code-output}
@@ -472,14 +482,14 @@ d_tax |>
 
 ```{r}
 tax_res <- d_tax |>
-    group_by(税負担区分) |>
-    group_modify(~ bind_rows(
-        "① 赤字回避" = bd_test(.x$利益率),
-        "② 減益回避" = bd_test(.x$利益増減率),
-        "③ 予想未達回避" = bd_test(.x$予想誤差率),
-        .id = "分析"
-    )) |>
-    ungroup()
+  group_by(税負担区分) |>
+  group_modify(~ bind_rows(
+    "① 赤字回避" = bd_test(.x$利益率),
+    "② 減益回避" = bd_test(.x$利益増減率),
+    "③ 予想未達回避" = bd_test(.x$予想誤差率),
+    .id = "分析"
+  )) |>
+  ungroup()
 ```
 
 ```{r}
@@ -487,21 +497,29 @@ tax_res <- d_tax |>
 #| fig-height: 3.5
 #| fig-width: 12
 tax_res |>
-    ggplot(aes(x = 税負担区分, y = 標準化差分, fill = 階級)) +
-    geom_col(position = position_dodge(width = 0.75), width = 0.65) +
-    geom_hline(yintercept = c(-1.96, 1.96), linetype = "dashed", colour = "grey40") +
-    geom_hline(yintercept = 0, colour = "#282A36") +
-    facet_wrap(~分析) +
-    scale_fill_manual(values = c("ゼロの直前" = "#879dde", "ゼロの直後" = "#e3439e")) +
-    labs(x = NULL, y = "標準化差分", fill = NULL)
+  ggplot(aes(x = 税負担区分, y = 標準化差分, fill = 階級)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.65) +
+  geom_hline(yintercept = c(-1.96, 1.96), linetype = "dashed", colour = "grey40") +
+  geom_hline(yintercept = 0, colour = "#282A36") +
+  facet_wrap(~分析) +
+  scale_fill_manual(values = c("ゼロの直前" = "#879dde", "ゼロの直後" = "#e3439e")) +
+  labs(x = NULL, y = "標準化差分", fill = NULL)
 ```
 
 ```{r}
 #| echo: false
-z_e_low  <- tax_res |> filter(税負担区分 == "低負担率群（中央値以下）", 分析 == "② 減益回避", 階級 == "ゼロの直前") |> pull(標準化差分)
-z_e_high <- tax_res |> filter(税負担区分 == "高負担率群（中央値超）", 分析 == "② 減益回避", 階級 == "ゼロの直前") |> pull(標準化差分)
-z_f_low  <- tax_res |> filter(税負担区分 == "低負担率群（中央値以下）", 分析 == "③ 予想未達回避", 階級 == "ゼロの直前") |> pull(標準化差分)
-z_f_high <- tax_res |> filter(税負担区分 == "高負担率群（中央値超）", 分析 == "③ 予想未達回避", 階級 == "ゼロの直前") |> pull(標準化差分)
+z_e_low <- tax_res |>
+  filter(税負担区分 == "低負担率群（中央値以下）", 分析 == "② 減益回避", 階級 == "ゼロの直前") |>
+  pull(標準化差分)
+z_e_high <- tax_res |>
+  filter(税負担区分 == "高負担率群（中央値超）", 分析 == "② 減益回避", 階級 == "ゼロの直前") |>
+  pull(標準化差分)
+z_f_low <- tax_res |>
+  filter(税負担区分 == "低負担率群（中央値以下）", 分析 == "③ 予想未達回避", 階級 == "ゼロの直前") |>
+  pull(標準化差分)
+z_f_high <- tax_res |>
+  filter(税負担区分 == "高負担率群（中央値超）", 分析 == "③ 予想未達回避", 階級 == "ゼロの直前") |>
+  pull(標準化差分)
 ```
 
 ::: {.code-output}
@@ -550,30 +568,32 @@ z_f_high <- tax_res |> filter(税負担区分 == "高負担率群（中央値超
 # --- テーマA：企業規模（期首資産の中央値）で分ける ---
 med_size <- median(d$期首資産, na.rm = TRUE)
 d |>
-    mutate(規模 = if_else(期首資産 <= med_size, "1_小規模", "2_大規模")) |>
-    group_by(規模) |>
-    group_modify(~ bd_test(.x$予想誤差率)) # 利益率・利益増減率でも試す
+  mutate(規模 = if_else(期首資産 <= med_size, "1_小規模", "2_大規模")) |>
+  group_by(規模) |>
+  group_modify(~ bd_test(.x$予想誤差率)) # 利益率・利益増減率でも試す
 
 # --- テーマB：段階利益（営業・経常・純利益）で赤字回避を比べる ---
 bind_rows(
-    "1_営業利益" = bd_test(d$営業利益率),
-    "2_経常利益" = bd_test(d$経常利益率),
-    "3_当期純利益" = bd_test(d$利益率), .id = "利益指標"
+  "1_営業利益" = bd_test(d$営業利益率),
+  "2_経常利益" = bd_test(d$経常利益率),
+  "3_当期純利益" = bd_test(d$利益率), .id = "利益指標"
 )
 
 # --- テーマC：「前期」の法人税等負担率で分ける ---
 d_lag_tax <- df |>
-    group_by(日経会社コード) |>
-    mutate(前期負担率 = if_else(連続, lag(法人税等負担率), NA_real_)) |>
-    ungroup() |>
-    filter(決算月数 == 12, 期首資産 > 0, between(決算年, 2016, 2025), !is.na(前期負担率)) |>
-    mutate(
-        利益率 = 親会社利益 / 期首資産,
-        利益増減率 = (親会社利益 - 前期利益) / 期首資産,
-        予想誤差率 = (純利益 - 予想純利益) / 期首資産,
-        前期税区分 = if_else(前期負担率 <= median(前期負担率), "1_前期低税率", "2_前期高税率")
-    )
-d_lag_tax |> group_by(前期税区分) |> group_modify(~ bd_test(.x$利益率))
+  group_by(日経会社コード) |>
+  mutate(前期負担率 = if_else(連続, lag(法人税等負担率), NA_real_)) |>
+  ungroup() |>
+  filter(決算月数 == 12, 期首資産 > 0, between(決算年, 2016, 2025), !is.na(前期負担率)) |>
+  mutate(
+    利益率 = 親会社利益 / 期首資産,
+    利益増減率 = (親会社利益 - 前期利益) / 期首資産,
+    予想誤差率 = (純利益 - 予想純利益) / 期首資産,
+    前期税区分 = if_else(前期負担率 <= median(前期負担率), "1_前期低税率", "2_前期高税率")
+  )
+d_lag_tax |>
+  group_by(前期税区分) |>
+  group_modify(~ bd_test(.x$利益率))
 ```
 
 ## 持ち寄り（8分）：3つのテーマの発見を比べる {.smaller}
@@ -583,21 +603,21 @@ d_lag_tax |> group_by(前期税区分) |> group_modify(~ bd_test(.x$利益率))
 # テーマAの集計
 med_size <- median(d$期首資産, na.rm = TRUE)
 res_a <- d |>
-    mutate(規模 = if_else(期首資産 <= med_size, "小規模企業（中央値以下）", "大規模企業（中央値超）")) |>
-    group_by(規模) |>
-    group_modify(~ bind_rows(
-        "① 赤字回避" = bd_test(.x$利益率),
-        "③ 予想未達回避" = bd_test(.x$予想誤差率),
-        .id = "分析"
-    )) |>
-    ungroup()
+  mutate(規模 = if_else(期首資産 <= med_size, "小規模企業（中央値以下）", "大規模企業（中央値超）")) |>
+  group_by(規模) |>
+  group_modify(~ bind_rows(
+    "① 赤字回避" = bd_test(.x$利益率),
+    "③ 予想未達回避" = bd_test(.x$予想誤差率),
+    .id = "分析"
+  )) |>
+  ungroup()
 
 # テーマBの集計
 res_b <- bind_rows(
-    "営業利益率" = bd_test(d$営業利益率),
-    "経常利益率" = bd_test(d$経常利益率),
-    "当期純利益率" = bd_test(d$利益率),
-    .id = "段階"
+  "営業利益率" = bd_test(d$営業利益率),
+  "経常利益率" = bd_test(d$経常利益率),
+  "当期純利益率" = bd_test(d$利益率),
+  .id = "段階"
 )
 ```
 
@@ -608,10 +628,10 @@ res_b <- bind_rows(
 ```{r}
 #| echo: false
 res_a |>
-    select(規模, 分析, 階級, 標準化差分) |>
-    mutate(標準化差分 = round(標準化差分, 1)) |>
-    pivot_wider(names_from = 階級, values_from = 標準化差分) |>
-    knitr::kable()
+  select(規模, 分析, 階級, 標準化差分) |>
+  mutate(標準化差分 = round(標準化差分, 1)) |>
+  pivot_wider(names_from = 階級, values_from = 標準化差分) |>
+  knitr::kable()
 ```
 
 - **赤字回避の谷**も**予想未達回避の山**も、規模によって現れ方が異なる
@@ -622,10 +642,10 @@ res_a |>
 ```{r}
 #| echo: false
 res_b |>
-    select(段階, 階級, 度数, 標準化差分) |>
-    mutate(標準化差分 = round(標準化差分, 1)) |>
-    pivot_wider(names_from = 階級, values_from = c(度数, 標準化差分)) |>
-    knitr::kable()
+  select(段階, 階級, 度数, 標準化差分) |>
+  mutate(標準化差分 = round(標準化差分, 1)) |>
+  pivot_wider(names_from = 階級, values_from = c(度数, 標準化差分)) |>
+  knitr::kable()
 ```
 
 - 赤字回避でも、営業利益より**経常利益・当期純利益**のほうがゼロ直前の谷が深い
@@ -646,8 +666,8 @@ res_b |>
 
 ```{r}
 tax_res |>
-    filter(分析 == "① 赤字回避") |>
-    select(税負担区分, 階級, 度数, 期待度数, 標準化差分)
+  filter(分析 == "① 赤字回避") |>
+  select(税負担区分, 階級, 度数, 期待度数, 標準化差分)
 ```
 
 ::: {.fragment}
@@ -667,13 +687,13 @@ tax_res |>
 
 ```{r}
 d |>
-    mutate(黒字赤字 = if_else(利益率 < 0, "赤字企業（利益率 < 0）", "黒字企業（利益率 >= 0）")) |>
-    group_by(黒字赤字) |>
-    summarise(
-        全体の件数 = n(),
-        負担率ありの件数 = sum(!is.na(法人税等負担率)),
-        負担率がNAの割合 = round(mean(is.na(法人税等負担率)), 3)
-    )
+  mutate(黒字赤字 = if_else(利益率 < 0, "赤字企業（利益率 < 0）", "黒字企業（利益率 >= 0）")) |>
+  group_by(黒字赤字) |>
+  summarise(
+    全体の件数 = n(),
+    負担率ありの件数 = sum(!is.na(法人税等負担率)),
+    負担率がNAの割合 = round(mean(is.na(法人税等負担率)), 3)
+  )
 ```
 
 ::: {.code-output}
@@ -724,35 +744,35 @@ $$
 ```{r}
 # 前期に赤字（負担率NA）または前期負担率が中央値以下の企業 ＝「期首時点で税コストが低い群」
 d_exante <- df |>
-    group_by(日経会社コード) |>
-    mutate(前期負担率 = if_else(連続, lag(法人税等負担率), NA_real_)) |>
-    ungroup() |>
-    filter(決算月数 == 12, 期首資産 > 0, between(決算年, 2016, 2025), 連続) |>
-    mutate(
-        利益率 = 親会社利益 / 期首資産,
-        利益増減率 = (親会社利益 - 前期利益) / 期首資産,
-        予想誤差率 = (純利益 - 予想純利益) / 期首資産,
-        期首税コスト区分 = if_else(
-            is.na(前期負担率) | 前期負担率 <= median(前期負担率, na.rm = TRUE),
-            "1_期首・低税コスト群（前期赤字または低税率）",
-            "2_期首・高税コスト群（前期高税率）"
-        )
+  group_by(日経会社コード) |>
+  mutate(前期負担率 = if_else(連続, lag(法人税等負担率), NA_real_)) |>
+  ungroup() |>
+  filter(決算月数 == 12, 期首資産 > 0, between(決算年, 2016, 2025), 連続) |>
+  mutate(
+    利益率 = 親会社利益 / 期首資産,
+    利益増減率 = (親会社利益 - 前期利益) / 期首資産,
+    予想誤差率 = (純利益 - 予想純利益) / 期首資産,
+    期首税コスト区分 = if_else(
+      is.na(前期負担率) | 前期負担率 <= median(前期負担率, na.rm = TRUE),
+      "1_期首・低税コスト群（前期赤字または低税率）",
+      "2_期首・高税コスト群（前期高税率）"
     )
+  )
 ```
 
 ```{r}
 #| echo: false
 d_exante |>
-    group_by(期首税コスト区分) |>
-    group_modify(~ bind_rows(
-        "① 赤字回避" = bd_test(.x$利益率),
-        "③ 予想未達回避" = bd_test(.x$予想誤差率),
-        .id = "分析"
-    )) |>
-    select(期首税コスト区分, 分析, 階級, 度数, 標準化差分) |>
-    mutate(標準化差分 = round(標準化差分, 2)) |>
-    pivot_wider(names_from = 階級, values_from = c(度数, 標準化差分)) |>
-    knitr::kable()
+  group_by(期首税コスト区分) |>
+  group_modify(~ bind_rows(
+    "① 赤字回避" = bd_test(.x$利益率),
+    "③ 予想未達回避" = bd_test(.x$予想誤差率),
+    .id = "分析"
+  )) |>
+  select(期首税コスト区分, 分析, 階級, 度数, 標準化差分) |>
+  mutate(標準化差分 = round(標準化差分, 2)) |>
+  pivot_wider(names_from = 階級, values_from = c(度数, 標準化差分)) |>
+  knitr::kable()
 ```
 
 ::: {.code-output}
