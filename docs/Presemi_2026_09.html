@@ -231,7 +231,7 @@ Soichi Matsuura
 <section id="day9イベントスタディ実習" class="slide level2">
 <h2>Day9：イベント・スタディ実習</h2>
 <div class="code-output" style="text-align:center; margin-top: 2em; font-size: 1.1em;">
-<p>前回（Day8）で <strong>イベント・スタディの5ステップ</strong> を理解しました。<br><br> 今日は、<strong>自分のパソコンで R を動かして</strong>、<br> <b>増配・減配・決算（Good/Bad News）・株式分割</b> に対して<br> <span class="markp"><strong>CAR を自分で計算し、その経済的な意味を読み取る</strong></span> 実習です。</p>
+<p>前回で <strong>イベント・スタディの5ステップ</strong> を理解しました。<br><br> 今日は、<strong>自分のパソコンで R を動かして</strong>、<br> <b>増配・減配・決算（Good/Bad News）・株式分割</b> に対して<br> <span class="markp"><strong>CAR を自分で計算し、その経済的な意味を読み取る</strong></span> 実習です。</p>
 </div>
 </section>
 <section id="今日の95分" class="slide level2 smaller">
@@ -296,7 +296,7 @@ Soichi Matsuura
 <p><strong>今日のゴール</strong><br> ① R でイベント・スタディの <strong>5ステップ（イベント特定→相対月数→リターン→AR→CAR）</strong> を<strong>自力で実装</strong>できる<br> ② <strong>別のイベント</strong>（12月配当・3月決算・株式分割）に適用して <strong>CAR を再現</strong>できる<br> ③ <strong>t検定</strong>で CAR の有意性を確認し、<strong>損失回避の観点</strong>から結果を解釈できる</p>
 </div>
 <aside class="notes">
-<p>今日は学生の「手」が動くことが最重要です。各演習は12分ずつ。できなかった学生にはヒントコードスライドを共有し、隣と相談させてください。</p>
+<p>今日は学生の「手」が動くことが最重要です。 各演習は12分ずつ。 できなかった学生にはヒントコードスライドを共有し、隣と相談させてください。</p>
 <style type="text/css">
         span.MJX_Assistive_MathML {
           position:absolute!important;
@@ -318,7 +318,7 @@ Soichi Matsuura
 <h2>必要なもの（3つ）</h2>
 <div class="columns">
 <div class="column" style="width:50%;">
-<h3 id="r-と-positronインストール済み">① R と Positron（インストール済み）</h3>
+<h3 id="r-と-positron">① R と Positron</h3>
 <ul>
 <li>第5回までにインストール済みのはず</li>
 <li><strong>Positron を開き、<code>presemi_09.R</code> を新規作成</strong>して保存</li>
@@ -328,44 +328,38 @@ Soichi Matsuura
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="" aria-hidden="true" tabindex="-1"></a>pacman<span class="sc">::</span><span class="fu">p_load</span>(tidyverse)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<ul>
-<li>初回だけ <code>pacman</code> をインストール：</li>
-</ul>
-<div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> (<span class="sc">!</span><span class="fu">requireNamespace</span>(<span class="st">"pacman"</span>, <span class="at">quietly =</span> <span class="cn">TRUE</span>)) <span class="fu">install.packages</span>(<span class="st">"pacman"</span>)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
-</div>
 </div></div>
 <div class="code-output">
 <p><strong>③ データファイル（2つ）</strong></p>
 <p><code>data/</code> フォルダの中に、以下の2つの CSV を置きます：</p>
 <table class="caption-top">
 <colgroup>
-<col style="width: 35%">
-<col style="width: 42%">
-<col style="width: 21%">
+<col style="width: 33%">
+<col style="width: 40%">
+<col style="width: 26%">
 </colgroup>
 <thead>
 <tr class="header">
 <th>ファイル</th>
 <th>中身</th>
-<th>行数</th>
+<th style="text-align: right;">行数</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
 <td><code>ch05_stock_data.csv</code></td>
 <td>株価データ（1,515社 × 72か月）</td>
-<td>95,040 行</td>
+<td style="text-align: right;">95,040 行</td>
 </tr>
 <tr class="even">
 <td><code>ch04_financial_data.csv</code></td>
 <td>財務データ（利益 <code>X</code> など、2015–2020）</td>
-<td>7,920 行</td>
+<td style="text-align: right;">7,920 行</td>
 </tr>
 </tbody>
 </table>
 <blockquote>
-<p><strong>両ファイルとも <code>firm_ID</code> と <code>year</code> を共有</strong> → 結合して「決算イベント」を作れます！</p>
+<p><strong>両ファイルとも <code>firm_ID</code> と <code>year</code> を共有</strong> → 結合して「決算イベント」を作れる</p>
 </blockquote>
 </div>
 <aside class="notes">
@@ -385,27 +379,24 @@ Soichi Matsuura
 <section id="ワークスペースの準備" class="slide level2 smaller">
 <h2>ワークスペースの準備</h2>
 <div class="columns">
-<div class="column" style="width:50%;">
+<div class="column" style="width:40%;">
 <h3 id="positron-の作業ディレクトリを設定">Positron の作業ディレクトリを設定</h3>
-<div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># プロジェクトフォルダ（presemi_09.R と data/ が同じ階層）に移動</span></span>
-<span id="cb3-2"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">setwd</span>(<span class="st">"~/presemi_2026_09"</span>)  <span class="co"># ← 自分のパスに置き換え</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
-</div>
+<p>「ファイル」→「フォルダーを開く」で、作業用のフォルダを設定する。</p>
 <ul>
 <li><code>presemi_09.R</code> と <code>data/</code> フォルダが<strong>同じ階層</strong>にあること</li>
 <li>右下の <strong>Files</strong> パネルで <code>data/ch05_stock_data.csv</code> が見えることを確認</li>
 </ul>
-</div><div class="column" style="width:50%;">
+</div><div class="column" style="width:60%;">
 <h3 id="今日のコードの全体像">今日のコードの全体像</h3>
 <div class="code-output">
 <p>今日のコードは <strong>3つのブロック</strong> で構成されます：</p>
 <ol type="1">
-<li><strong>共通ブロック</strong>（毎回同じ）：データ読み込み → リターン → AR</li>
+<li><strong>共通ブロック</strong>（毎回同じ）：データ読込み → リターン → AR</li>
 <li><strong>イベント特定ブロック</strong>（演習ごとに変わる）：Step 1</li>
 <li><strong>CAR計算ブロック</strong>（毎回同じ）：Step 2–5</li>
 </ol>
 <blockquote>
-<p><strong>演習のたびに「イベント特定ブロック」だけ書き換え</strong>ればOK！</p>
+<p><strong>演習のたびに「イベント特定ブロック」だけ書き換え</strong>ればOK</p>
 </blockquote>
 </div>
 </div></div>
@@ -416,36 +407,39 @@ Soichi Matsuura
 <section id="共通ブロックデータ読み込みリターンar" class="slide level2 smaller">
 <h2>共通ブロック：データ読み込み→リターン→AR</h2>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================================</span></span>
-<span id="cb4-2"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># 共通ブロック（presemi_09.R の先頭に貼り付け）</span></span>
-<span id="cb4-3"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================================</span></span>
-<span id="cb4-4"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(tidyverse)</span>
-<span id="cb4-5"><a href="" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-6"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># --- データ読み込み ---</span></span>
-<span id="cb4-7"><a href="" aria-hidden="true" tabindex="-1"></a>stock <span class="ot">&lt;-</span> <span class="fu">read_csv</span>(<span class="st">"data/ch05_stock_data.csv"</span>, <span class="at">show_col_types =</span> <span class="cn">FALSE</span>)</span>
-<span id="cb4-8"><a href="" aria-hidden="true" tabindex="-1"></a>fin   <span class="ot">&lt;-</span> <span class="fu">read_csv</span>(<span class="st">"data/ch04_financial_data.csv"</span>, <span class="at">show_col_types =</span> <span class="cn">FALSE</span>)</span>
-<span id="cb4-9"><a href="" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-10"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># --- Step 3: 株式リターン R（分割・配当調整済み） ---</span></span>
-<span id="cb4-11"><a href="" aria-hidden="true" tabindex="-1"></a>stock_ret <span class="ot">&lt;-</span> stock <span class="sc">|&gt;</span></span>
-<span id="cb4-12"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">arrange</span>(firm_ID, month_ID) <span class="sc">|&gt;</span></span>
-<span id="cb4-13"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(firm_ID) <span class="sc">|&gt;</span></span>
-<span id="cb4-14"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">R =</span> (stock_price <span class="sc">*</span> adjustment_coefficient <span class="sc">+</span> DPS) <span class="sc">/</span> <span class="fu">lag</span>(stock_price) <span class="sc">-</span> <span class="dv">1</span>) <span class="sc">|&gt;</span></span>
-<span id="cb4-15"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">ungroup</span>()</span>
-<span id="cb4-16"><a href="" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-17"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># --- Step 4: 市場リターン R_m（等加重平均）と異常リターン AR ---</span></span>
-<span id="cb4-18"><a href="" aria-hidden="true" tabindex="-1"></a>mkt <span class="ot">&lt;-</span> stock_ret <span class="sc">|&gt;</span></span>
-<span id="cb4-19"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(<span class="sc">!</span><span class="fu">is.na</span>(R)) <span class="sc">|&gt;</span></span>
-<span id="cb4-20"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(month_ID) <span class="sc">|&gt;</span></span>
-<span id="cb4-21"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(<span class="at">R_m =</span> <span class="fu">mean</span>(R, <span class="at">na.rm =</span> <span class="cn">TRUE</span>), <span class="at">.groups =</span> <span class="st">"drop"</span>)</span>
-<span id="cb4-22"><a href="" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-23"><a href="" aria-hidden="true" tabindex="-1"></a>stock_ar <span class="ot">&lt;-</span> stock_ret <span class="sc">|&gt;</span></span>
-<span id="cb4-24"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">left_join</span>(mkt, <span class="at">by =</span> <span class="st">"month_ID"</span>) <span class="sc">|&gt;</span></span>
-<span id="cb4-25"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">AR =</span> R <span class="sc">-</span> R_m)</span>
-<span id="cb4-26"><a href="" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-27"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">"共通ブロック完了！ stock_ar の行数:"</span>, <span class="fu">nrow</span>(stock_ar), <span class="st">"</span><span class="sc">\n</span><span class="st">"</span>)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================================</span></span>
+<span id="cb2-2"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># 共通ブロック（presemi_09.R の先頭に貼り付け）</span></span>
+<span id="cb2-3"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># ============================================================</span></span>
+<span id="cb2-4"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(tidyverse)</span>
+<span id="cb2-5"><a href="" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-6"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># --- データ読み込み ---</span></span>
+<span id="cb2-7"><a href="" aria-hidden="true" tabindex="-1"></a>stock <span class="ot">&lt;-</span> <span class="fu">read_csv</span>(<span class="st">"data/ch05_stock_data.csv"</span>, <span class="at">show_col_types =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb2-8"><a href="" aria-hidden="true" tabindex="-1"></a>fin   <span class="ot">&lt;-</span> <span class="fu">read_csv</span>(<span class="st">"data/ch04_financial_data.csv"</span>, <span class="at">show_col_types =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb2-9"><a href="" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-10"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># --- Step 3: 株式リターン R（分割・配当調整済み） ---</span></span>
+<span id="cb2-11"><a href="" aria-hidden="true" tabindex="-1"></a>stock_ret <span class="ot">&lt;-</span> stock <span class="sc">|&gt;</span> </span>
+<span id="cb2-12"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">arrange</span>(firm_ID, month_ID) <span class="sc">|&gt;</span> <span class="co"># 並び替え</span></span>
+<span id="cb2-13"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>( <span class="co">#リターン計算</span></span>
+<span id="cb2-14"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">.by =</span> <span class="fu">c</span>(<span class="st">"firm_ID"</span>),</span>
+<span id="cb2-15"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">R =</span> (stock_price <span class="sc">*</span> adjustment_coefficient <span class="sc">+</span> DPS) <span class="sc">/</span> <span class="fu">lag</span>(stock_price) <span class="sc">-</span> <span class="dv">1</span></span>
+<span id="cb2-16"><a href="" aria-hidden="true" tabindex="-1"></a>        )</span>
+<span id="cb2-17"><a href="" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-18"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># --- Step 4: 市場リターン R_m（等加重平均）と異常リターン AR ---</span></span>
+<span id="cb2-19"><a href="" aria-hidden="true" tabindex="-1"></a>mkt <span class="ot">&lt;-</span> stock_ret <span class="sc">|&gt;</span></span>
+<span id="cb2-20"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(<span class="sc">!</span><span class="fu">is.na</span>(R)) <span class="sc">|&gt;</span> <span class="co"># NAを除外</span></span>
+<span id="cb2-21"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(</span>
+<span id="cb2-22"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">.by =</span> <span class="fu">c</span>(<span class="st">"month_ID"</span>),</span>
+<span id="cb2-23"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">R_m =</span> <span class="fu">mean</span>(R, <span class="at">na.rm =</span> <span class="cn">TRUE</span>), <span class="at">.groups =</span> <span class="st">"drop"</span></span>
+<span id="cb2-24"><a href="" aria-hidden="true" tabindex="-1"></a>        )</span>
+<span id="cb2-25"><a href="" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-26"><a href="" aria-hidden="true" tabindex="-1"></a>stock_ar <span class="ot">&lt;-</span> stock_ret <span class="sc">|&gt;</span></span>
+<span id="cb2-27"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">left_join</span>(mkt, <span class="at">by =</span> <span class="st">"month_ID"</span>) <span class="sc">|&gt;</span> <span class="co"># 左結合</span></span>
+<span id="cb2-28"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">AR =</span> R <span class="sc">-</span> R_m) <span class="co"># 異常リターン AR を計算</span></span>
+<span id="cb2-29"><a href="" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-30"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">"共通ブロック完了！ stock_ar の行数:"</span>, <span class="fu">nrow</span>(stock_ar), <span class="st">"</span><span class="sc">\n</span><span class="st">"</span>)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <div class="code-output">
-<p>このブロックを <strong>一度実行</strong> しておくと、<code>stock_ar</code>（全企業・全月の AR）が準備でき、<br> その後の各演習では <strong>イベント特定 → CAR計算</strong> だけで済みます。</p>
+<p>このブロックを <strong>一度実行</strong> しておくと、<code>stock_ar</code>（全企業・全月の AR）が準備でき、<br> その後の各演習では <strong>イベント特定 → CAR計算</strong> だけで済む。</p>
 </div>
 <aside class="notes">
 <p>学生に「この共通ブロックを一度実行して、stock_ar が作れたことを確認してから演習に入ろう」と伝える。 stock_ar の行数は 95,040 行（ただし最初の月や分割・配当月の R が NA なので実際は少し少ない）。</p>
@@ -513,7 +507,7 @@ Soichi Matsuura
   <text x="1197" y="185" text-anchor="middle" font-size="16" fill="#555">期間を通じて足し合わせる</text>
 </svg>
 <div class="code-output">
-<p>今日は、この5ステップを <strong><code>ch05_stock_data.csv</code> と <code>ch04_financial_data.csv</code></strong> で実装します。<br> 月次データなので、Day8 と同じく <strong>月単位（相対月数 τ ∈ [-6, +6]）</strong> で進めます。</p>
+<p>今日は、この5ステップを <strong><code>ch05_stock_data.csv</code> と <code>ch04_financial_data.csv</code></strong> で実装します。<br> 月次データなので、Day8 と同じく <strong>月単位（相対月数 <span class="math inline">\tau \in [-6, +6]</span> ）</strong> で進めます。</p>
 </div>
 </section></section>
 <section>
@@ -541,25 +535,27 @@ Soichi Matsuura
 </div>
 </div></div>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># Step 1: 6月配当の増配・据置・減配を特定</span></span>
-<span id="cb5-2"><a href="" aria-hidden="true" tabindex="-1"></a>events <span class="ot">&lt;-</span> stock <span class="sc">|&gt;</span></span>
-<span id="cb5-3"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(month <span class="sc">==</span> <span class="dv">6</span>) <span class="sc">|&gt;</span></span>
-<span id="cb5-4"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">arrange</span>(firm_ID, year) <span class="sc">|&gt;</span></span>
-<span id="cb5-5"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(firm_ID) <span class="sc">|&gt;</span></span>
-<span id="cb5-6"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(</span>
-<span id="cb5-7"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">prev_DPS =</span> <span class="fu">lag</span>(DPS),</span>
-<span id="cb5-8"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">cat =</span> <span class="fu">case_when</span>(</span>
-<span id="cb5-9"><a href="" aria-hidden="true" tabindex="-1"></a>            <span class="fu">is.na</span>(prev_DPS) <span class="sc">~</span> <span class="cn">NA_character_</span>,</span>
-<span id="cb5-10"><a href="" aria-hidden="true" tabindex="-1"></a>            DPS <span class="sc">&gt;</span> prev_DPS <span class="sc">~</span> <span class="st">"増配"</span>,</span>
-<span id="cb5-11"><a href="" aria-hidden="true" tabindex="-1"></a>            DPS <span class="sc">&lt;</span> prev_DPS <span class="sc">~</span> <span class="st">"減配"</span>,</span>
-<span id="cb5-12"><a href="" aria-hidden="true" tabindex="-1"></a>            <span class="cn">TRUE</span> <span class="sc">~</span> <span class="st">"据置"</span></span>
-<span id="cb5-13"><a href="" aria-hidden="true" tabindex="-1"></a>        )</span>
-<span id="cb5-14"><a href="" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
-<span id="cb5-15"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">ungroup</span>() <span class="sc">|&gt;</span></span>
-<span id="cb5-16"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(<span class="sc">!</span><span class="fu">is.na</span>(cat)) <span class="sc">|&gt;</span></span>
-<span id="cb5-17"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">select</span>(firm_ID, <span class="at">event_month =</span> month_ID, cat)</span>
-<span id="cb5-18"><a href="" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-19"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">count</span>(events, cat)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># Step 1: 6月配当の増配・据置・減配を特定</span></span>
+<span id="cb3-2"><a href="" aria-hidden="true" tabindex="-1"></a>events <span class="ot">&lt;-</span> stock <span class="sc">|&gt;</span></span>
+<span id="cb3-3"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(month <span class="sc">==</span> <span class="dv">6</span>) <span class="sc">|&gt;</span></span>
+<span id="cb3-4"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">arrange</span>(firm_ID, year) <span class="sc">|&gt;</span></span>
+<span id="cb3-5"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(</span>
+<span id="cb3-6"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">.by =</span> <span class="fu">c</span>(<span class="st">"firm_ID"</span>),</span>
+<span id="cb3-7"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">prev_DPS =</span> <span class="fu">lag</span>(DPS), <span class="co"># 前年のDPS</span></span>
+<span id="cb3-8"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">cat =</span> <span class="fu">case_when</span>( <span class="co"># 増配・据置・減配の分類</span></span>
+<span id="cb3-9"><a href="" aria-hidden="true" tabindex="-1"></a>            <span class="fu">is.na</span>(prev_DPS) <span class="sc">~</span> <span class="cn">NA_character_</span>,</span>
+<span id="cb3-10"><a href="" aria-hidden="true" tabindex="-1"></a>            DPS <span class="sc">&gt;</span> prev_DPS <span class="sc">~</span> <span class="st">"増配"</span>,</span>
+<span id="cb3-11"><a href="" aria-hidden="true" tabindex="-1"></a>            DPS <span class="sc">&lt;</span> prev_DPS <span class="sc">~</span> <span class="st">"減配"</span>,</span>
+<span id="cb3-12"><a href="" aria-hidden="true" tabindex="-1"></a>            <span class="cn">TRUE</span> <span class="sc">~</span> <span class="st">"据置"</span></span>
+<span id="cb3-13"><a href="" aria-hidden="true" tabindex="-1"></a>        )) <span class="sc">|&gt;</span></span>
+<span id="cb3-14"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(<span class="sc">!</span><span class="fu">is.na</span>(cat)) <span class="sc">|&gt;</span> <span class="co"># 欠損値を除外</span></span>
+<span id="cb3-15"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">select</span>(firm_ID, <span class="at">event_month =</span> month_ID, cat) <span class="co"># 必要な変数を残す</span></span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="結果増配据置減配の件数を確認すする" class="slide level2">
+<h2>結果：増配・据置・減配の件数を確認すする</h2>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">count</span>(events, cat)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code># A tibble: 3 × 2
   cat       n
@@ -590,23 +586,23 @@ Soichi Matsuura
 <h2>Step 2 + 5：相対月数を作り、CAR を計算する</h2>
 <p>Step 3・4（リターン・AR）は共通ブロックで済んでいるので、ここでは <strong>イベント表と <code>AR</code> を結合</strong> して、相対月数 <span class="math inline">\tau \in [-6, +6]</span> で <strong>CAR を計算</strong> します。</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb7-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># Step 2 + 5: イベントとARを結合し、相対月数でCARを計算</span></span>
-<span id="cb7-2"><a href="" aria-hidden="true" tabindex="-1"></a>es <span class="ot">&lt;-</span> events <span class="sc">|&gt;</span></span>
-<span id="cb7-3"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">left_join</span>(</span>
-<span id="cb7-4"><a href="" aria-hidden="true" tabindex="-1"></a>        stock_ar <span class="sc">|&gt;</span> <span class="fu">select</span>(firm_ID, month_ID, AR),</span>
-<span id="cb7-5"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">by =</span> <span class="st">"firm_ID"</span>,</span>
-<span id="cb7-6"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">relationship =</span> <span class="st">"many-to-many"</span></span>
-<span id="cb7-7"><a href="" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
-<span id="cb7-8"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">rel_t =</span> month_ID <span class="sc">-</span> event_month) <span class="sc">|&gt;</span>   <span class="co"># Step 2: 相対月数</span></span>
-<span id="cb7-9"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(<span class="fu">between</span>(rel_t, <span class="sc">-</span><span class="dv">6</span>, <span class="dv">6</span>), <span class="sc">!</span><span class="fu">is.na</span>(AR))  <span class="co"># イベント前後6か月</span></span>
-<span id="cb7-10"><a href="" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-11"><a href="" aria-hidden="true" tabindex="-1"></a>car_sum <span class="ot">&lt;-</span> es <span class="sc">|&gt;</span></span>
-<span id="cb7-12"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(cat, rel_t) <span class="sc">|&gt;</span></span>
-<span id="cb7-13"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(<span class="at">n =</span> <span class="fu">n</span>(), <span class="at">mean_AR =</span> <span class="fu">mean</span>(AR), <span class="at">.groups =</span> <span class="st">"drop"</span>) <span class="sc">|&gt;</span></span>
-<span id="cb7-14"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(cat) <span class="sc">|&gt;</span></span>
-<span id="cb7-15"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">arrange</span>(rel_t) <span class="sc">|&gt;</span></span>
-<span id="cb7-16"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">CAR =</span> <span class="fu">cumsum</span>(mean_AR)) <span class="sc">|&gt;</span>   <span class="co"># Step 5: 累積</span></span>
-<span id="cb7-17"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">ungroup</span>()</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb6-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># Step 2 + 5: イベントとARを結合し、相対月数でCARを計算</span></span>
+<span id="cb6-2"><a href="" aria-hidden="true" tabindex="-1"></a>es <span class="ot">&lt;-</span> events <span class="sc">|&gt;</span></span>
+<span id="cb6-3"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">left_join</span>(</span>
+<span id="cb6-4"><a href="" aria-hidden="true" tabindex="-1"></a>        stock_ar <span class="sc">|&gt;</span> <span class="fu">select</span>(firm_ID, month_ID, AR),</span>
+<span id="cb6-5"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">by =</span> <span class="st">"firm_ID"</span>,</span>
+<span id="cb6-6"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">relationship =</span> <span class="st">"many-to-many"</span></span>
+<span id="cb6-7"><a href="" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
+<span id="cb6-8"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">rel_t =</span> month_ID <span class="sc">-</span> event_month) <span class="sc">|&gt;</span>   <span class="co"># Step 2: 相対月数</span></span>
+<span id="cb6-9"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(<span class="fu">between</span>(rel_t, <span class="sc">-</span><span class="dv">6</span>, <span class="dv">6</span>), <span class="sc">!</span><span class="fu">is.na</span>(AR))  <span class="co"># イベント前後6か月</span></span>
+<span id="cb6-10"><a href="" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-11"><a href="" aria-hidden="true" tabindex="-1"></a>car_sum <span class="ot">&lt;-</span> es <span class="sc">|&gt;</span></span>
+<span id="cb6-12"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(cat, rel_t) <span class="sc">|&gt;</span></span>
+<span id="cb6-13"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(<span class="at">n =</span> <span class="fu">n</span>(), <span class="at">mean_AR =</span> <span class="fu">mean</span>(AR), <span class="at">.groups =</span> <span class="st">"drop"</span>) <span class="sc">|&gt;</span></span>
+<span id="cb6-14"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(cat) <span class="sc">|&gt;</span></span>
+<span id="cb6-15"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">arrange</span>(rel_t) <span class="sc">|&gt;</span></span>
+<span id="cb6-16"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">CAR =</span> <span class="fu">cumsum</span>(mean_AR)) <span class="sc">|&gt;</span>   <span class="co"># Step 5: 累積</span></span>
+<span id="cb6-17"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">ungroup</span>()</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <div class="code-output">
 <p><code>relationship = "many-to-many"</code>：1社が複数年にイベントを持ち、株価も複数月あるため。<br> <code>cumsum(mean_AR)</code>：各区分の平均ARを時間順に足し上げて <strong>CAR</strong> を作ります。</p>
@@ -628,7 +624,7 @@ Soichi Matsuura
 <section id="結果増配据置減配の-car-をグラフで見る" class="slide level2 smaller">
 <h2>結果：増配・据置・減配の CAR をグラフで見る</h2>
 
-<img data-src="Presemi_2026_09_files/figure-revealjs/unnamed-chunk-8-1.png" width="1152" class="r-stretch"><div class="code-output">
+<img data-src="Presemi_2026_09_files/figure-revealjs/unnamed-chunk-7-1.png" width="1152" class="r-stretch"><div class="code-output">
 <ul>
 <li><strong>増配</strong>は <span class="math inline">\tau=0</span> で +2.78% → <span class="math inline">\tau=+6</span> で +3.81%、<strong>減配</strong>は -4.81% → -6.83% と綺麗に開いた！</li>
 <li><strong>据置</strong>はほぼ0のままだ（配当が変わらなければ市場は反応しない）</li>
@@ -651,27 +647,31 @@ Soichi Matsuura
 </section>
 <section id="step-6おまけcar-は統計的に有意かt検定" class="slide level2 smaller">
 <h2>Step 6（おまけ）：CAR は統計的に有意か？（t検定）</h2>
-<p>「増配の CAR が <span class="math inline">+3.8\%</span>」は、<strong>運が良かっただけ</strong>かもしれません。統計的にゼロと異なるかを <strong>t検定</strong> で確認します。</p>
+<p>「増配の CAR が <span class="math inline">+3.8\%</span>」は、<strong>運が良かっただけ</strong>かも。統計的にゼロと異なるかを <strong>t検定</strong> で確認</p>
 <p><span class="math display">
 t = \frac{\overline{CAR}}{s / \sqrt{n}} \qquad \left( \overline{CAR}: \text{イベントごとのCARの平均}, \ s: \text{標準偏差}, \ n: \text{イベント数} \right)
 </span></p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb8-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># Step 6: イベントごとのCARからt検定</span></span>
-<span id="cb8-2"><a href="" aria-hidden="true" tabindex="-1"></a>car_test <span class="ot">&lt;-</span> es <span class="sc">|&gt;</span></span>
-<span id="cb8-3"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(firm_ID, event_month, cat) <span class="sc">|&gt;</span>   <span class="co"># イベントごとに集計</span></span>
-<span id="cb8-4"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(<span class="at">CAR =</span> <span class="fu">sum</span>(AR), <span class="at">.groups =</span> <span class="st">"drop"</span>) <span class="sc">|&gt;</span></span>
-<span id="cb8-5"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(cat) <span class="sc">|&gt;</span></span>
-<span id="cb8-6"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(</span>
-<span id="cb8-7"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">n =</span> <span class="fu">n</span>(),</span>
-<span id="cb8-8"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">mean_CAR =</span> <span class="fu">mean</span>(CAR),</span>
-<span id="cb8-9"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">SE =</span> <span class="fu">sd</span>(CAR) <span class="sc">/</span> <span class="fu">sqrt</span>(<span class="fu">n</span>()),</span>
-<span id="cb8-10"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">t =</span> mean_CAR <span class="sc">/</span> SE,</span>
-<span id="cb8-11"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">sig =</span> <span class="fu">ifelse</span>(<span class="fu">abs</span>(t) <span class="sc">&gt;</span> <span class="fl">1.96</span>, <span class="st">"有意(5%)"</span>, <span class="st">"有意でない"</span>),</span>
-<span id="cb8-12"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">.groups =</span> <span class="st">"drop"</span></span>
-<span id="cb8-13"><a href="" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
-<span id="cb8-14"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">mean_CAR =</span> <span class="fu">fp</span>(mean_CAR), <span class="at">t =</span> <span class="fu">ft</span>(t))</span>
-<span id="cb8-15"><a href="" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-16"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(car_test)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb7-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># Step 6: イベントごとのCARからt検定</span></span>
+<span id="cb7-2"><a href="" aria-hidden="true" tabindex="-1"></a>car_test <span class="ot">&lt;-</span> es <span class="sc">|&gt;</span></span>
+<span id="cb7-3"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(firm_ID, event_month, cat) <span class="sc">|&gt;</span>   <span class="co"># イベントごとに集計</span></span>
+<span id="cb7-4"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(<span class="at">CAR =</span> <span class="fu">sum</span>(AR), <span class="at">.groups =</span> <span class="st">"drop"</span>) <span class="sc">|&gt;</span></span>
+<span id="cb7-5"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(cat) <span class="sc">|&gt;</span></span>
+<span id="cb7-6"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">summarise</span>(</span>
+<span id="cb7-7"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">n =</span> <span class="fu">n</span>(),</span>
+<span id="cb7-8"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">mean_CAR =</span> <span class="fu">mean</span>(CAR),</span>
+<span id="cb7-9"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">SE =</span> <span class="fu">sd</span>(CAR) <span class="sc">/</span> <span class="fu">sqrt</span>(<span class="fu">n</span>()),</span>
+<span id="cb7-10"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">t =</span> mean_CAR <span class="sc">/</span> SE,</span>
+<span id="cb7-11"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">sig =</span> <span class="fu">ifelse</span>(<span class="fu">abs</span>(t) <span class="sc">&gt;</span> <span class="fl">1.96</span>, <span class="st">"有意(5%)"</span>, <span class="st">"有意でない"</span>),</span>
+<span id="cb7-12"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">.groups =</span> <span class="st">"drop"</span></span>
+<span id="cb7-13"><a href="" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
+<span id="cb7-14"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(<span class="at">mean_CAR =</span> <span class="fu">fp</span>(mean_CAR), <span class="at">t =</span> <span class="fu">ft</span>(t))</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="step-6-の結果を確認する" class="slide level2">
+<h2>Step 6 の結果を確認する</h2>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb8-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(car_test)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code># A tibble: 3 × 6
   cat       n mean_CAR      SE t     sig       
@@ -683,9 +683,9 @@ t = \frac{\overline{CAR}}{s / \sqrt{n}} \qquad \left( \overline{CAR}: \text{イ�
 </div>
 <div class="code-output">
 <ul>
-<li><strong>増配</strong>：$t = $ +6.54 → <strong>有意</strong>（市場は増配を高く評価）</li>
-<li><strong>減配</strong>：$t = $ -9.95 → <strong>有意</strong>（市場は減配を厳しく懲罰）</li>
-<li><strong>据置</strong>：$t = $ -1.25 → <strong>有意でない</strong>（何もしなければ反応なし）</li>
+<li><strong>増配</strong>： <span class="math inline">t=</span> +6.54 → <strong>有意</strong>（市場は増配を高く評価）</li>
+<li><strong>減配</strong>： <span class="math inline">t=</span> -9.95 → <strong>有意</strong>（市場は減配を厳しく懲罰）</li>
+<li><strong>据置</strong>： <span class="math inline">t=</span> -1.25 → <strong>有意でない</strong>（何もしなければ反応なし）</li>
 </ul>
 </div>
 </section></section>
@@ -732,25 +732,23 @@ t = \frac{\overline{CAR}}{s / \sqrt{n}} \qquad \left( \overline{CAR}: \text{イ�
 <h2>演習A：12月の中間配当で CAR を再現する</h2>
 <p><strong>Step 1 の <code>filter(month == 6)</code> を <code>filter(month == 12)</code> に変えるだけ！</strong></p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="" aria-hidden="true" tabindex="-1"></a><span class="co"># 演習A: 12月の中間配当（month == 12）</span></span>
-<span id="cb10-2"><a href="" aria-hidden="true" tabindex="-1"></a>events_dec <span class="ot">&lt;-</span> stock <span class="sc">|&gt;</span></span>
-<span id="cb10-3"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(month <span class="sc">==</span> <span class="dv">12</span>) <span class="sc">|&gt;</span>              <span class="co"># ← ここを 6 から 12 に変更！</span></span>
-<span id="cb10-4"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">arrange</span>(firm_ID, year) <span class="sc">|&gt;</span></span>
-<span id="cb10-5"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">group_by</span>(firm_ID) <span class="sc">|&gt;</span></span>
-<span id="cb10-6"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(</span>
-<span id="cb10-7"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">prev_DPS =</span> <span class="fu">lag</span>(DPS),</span>
-<span id="cb10-8"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">cat =</span> <span class="fu">case_when</span>(</span>
-<span id="cb10-9"><a href="" aria-hidden="true" tabindex="-1"></a>            <span class="fu">is.na</span>(prev_DPS) <span class="sc">~</span> <span class="cn">NA_character_</span>,</span>
-<span id="cb10-10"><a href="" aria-hidden="true" tabindex="-1"></a>            DPS <span class="sc">&gt;</span> prev_DPS <span class="sc">~</span> <span class="st">"増配"</span>,</span>
-<span id="cb10-11"><a href="" aria-hidden="true" tabindex="-1"></a>            DPS <span class="sc">&lt;</span> prev_DPS <span class="sc">~</span> <span class="st">"減配"</span>,</span>
-<span id="cb10-12"><a href="" aria-hidden="true" tabindex="-1"></a>            <span class="cn">TRUE</span> <span class="sc">~</span> <span class="st">"据置"</span></span>
-<span id="cb10-13"><a href="" aria-hidden="true" tabindex="-1"></a>        )</span>
-<span id="cb10-14"><a href="" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
-<span id="cb10-15"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">ungroup</span>() <span class="sc">|&gt;</span></span>
-<span id="cb10-16"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(<span class="sc">!</span><span class="fu">is.na</span>(cat)) <span class="sc">|&gt;</span></span>
-<span id="cb10-17"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">select</span>(firm_ID, <span class="at">event_month =</span> month_ID, cat)</span>
-<span id="cb10-18"><a href="" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-19"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">count</span>(events_dec, cat)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="" aria-hidden="true" tabindex="-1"></a>events_dec <span class="ot">&lt;-</span> stock <span class="sc">|&gt;</span></span>
+<span id="cb10-2"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(month <span class="sc">==</span> <span class="dv">12</span>) <span class="sc">|&gt;</span>              <span class="co"># ← ここを 6 から 12 に変更！</span></span>
+<span id="cb10-3"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">arrange</span>(firm_ID, year) <span class="sc">|&gt;</span></span>
+<span id="cb10-4"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">mutate</span>(</span>
+<span id="cb10-5"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">.by =</span> <span class="fu">c</span>(<span class="st">"firm_ID"</span>),</span>
+<span id="cb10-6"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">prev_DPS =</span> <span class="fu">lag</span>(DPS),</span>
+<span id="cb10-7"><a href="" aria-hidden="true" tabindex="-1"></a>        <span class="at">cat =</span> <span class="fu">case_when</span>(</span>
+<span id="cb10-8"><a href="" aria-hidden="true" tabindex="-1"></a>            <span class="fu">is.na</span>(prev_DPS) <span class="sc">~</span> <span class="cn">NA_character_</span>,</span>
+<span id="cb10-9"><a href="" aria-hidden="true" tabindex="-1"></a>            DPS <span class="sc">&gt;</span> prev_DPS <span class="sc">~</span> <span class="st">"増配"</span>,</span>
+<span id="cb10-10"><a href="" aria-hidden="true" tabindex="-1"></a>            DPS <span class="sc">&lt;</span> prev_DPS <span class="sc">~</span> <span class="st">"減配"</span>,</span>
+<span id="cb10-11"><a href="" aria-hidden="true" tabindex="-1"></a>            <span class="cn">TRUE</span> <span class="sc">~</span> <span class="st">"据置"</span></span>
+<span id="cb10-12"><a href="" aria-hidden="true" tabindex="-1"></a>        )</span>
+<span id="cb10-13"><a href="" aria-hidden="true" tabindex="-1"></a>    ) <span class="sc">|&gt;</span></span>
+<span id="cb10-14"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">filter</span>(<span class="sc">!</span><span class="fu">is.na</span>(cat)) <span class="sc">|&gt;</span> <span class="co"># 欠損値を除外</span></span>
+<span id="cb10-15"><a href="" aria-hidden="true" tabindex="-1"></a>    <span class="fu">select</span>(firm_ID, <span class="at">event_month =</span> month_ID, cat) <span class="co"># 必要な変数を残す</span></span>
+<span id="cb10-16"><a href="" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-17"><a href="" aria-hidden="true" tabindex="-1"></a><span class="fu">count</span>(events_dec, cat)</span></code></pre></div><button title="コピー" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <div class="columns">
 <div class="column" style="width:50%;">
@@ -1047,9 +1045,10 @@ t = \frac{\overline{CAR}}{s / \sqrt{n}} \qquad \left( \overline{CAR}: \text{イ�
 <li class="fragment">決算：<strong>Bad News（赤字）のみ有意</strong>（Good News は有意でない）→ 損失の痛みが利得の喜びより大きい</li>
 </ul></li>
 </ul>
-<div class="code-output" style="margin-top: 0.4em;">
-<p><strong>次回に向けて</strong>：今日は月次データで5ステップとt検定を実装しました。次回は、<strong>日次データ</strong>を使った本格的なイベント・スタディ（推定ウィンドウ・イベントウィンドウの設計）や、<strong>利益予想修正・自社株買い・M&amp;A</strong> などのイベントに拡張します！</p>
-</div>
+<!-- ::: {.code-output style="margin-top: 0.4em;"}
+**次回に向けて**：今日は月次データで5ステップとt検定を実装しました。
+次回は、**日次データ**を使った本格的なイベント・スタディ（推定ウィンドウ・イベントウィンドウの設計）や、**利益予想修正・自社株買い・M&A** などのイベントに拡張します！
+::: -->
 <aside class="notes">
 <p>第9回のまとめ。今日は学生が自分のPCでRを動かし、イベント・スタディの5ステップとt検定を実装した。 損失回避の観点から、配当・決算・株式分割の3つのイベントのCARを解釈した。 次回からは日次データを使った本格的なイベント・スタディに進む。</p>
 <style type="text/css">
