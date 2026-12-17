@@ -1,0 +1,498 @@
+---
+title: "Rによる回帰分析：実践編"
+subtitle: "ケース：広告費を削っても売上が落ちないのか？──カフェチェーン300店舗の売上分析"
+author: "経営学部 教学用教材：完全架空データ"
+date: today
+format:
+  html:
+    theme: flatly
+    toc: true
+    toc-depth: 3
+    toc-title: "目次"
+    number-sections: true
+    number-depth: 2
+    code-fold: show
+    code-summary: "Rコードを表示"
+    highlight-style: github
+    fig-width: 8
+    fig-height: 5
+    fontsize: 10.5pt
+    link-external-newwindow: true
+  pdf:
+    pdf-engine: lualatex
+    documentclass: ltjsarticle
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    colorlinks: true
+    geometry:
+      - margin=22mm
+execute:
+  echo: true
+  warning: false
+  message: false
+  error: false
+---
+
+::: {.callout-important title="この教材について"}
+- データは教学目的で作成した**完全な架空データ**です。実在の企業・数値とは一切関係ありません。
+- この教材は、学生がRを用いて回帰分析を学ぶためのものです。実際のビジネス問題に応用する際には、データの信頼性やモデルの妥当性を十分に検討する必要があります。
+- 配布された `cafe_sales.csv`（および発展課題で使う `cafe_panel.csv`）を、この `.qmd` ファイルと同じフォルダに置いて作業してください。
+- 各問の空のコードチャンク（`#| eval: false` が付いている箇所）に自分でコードを書き、`#| eval: false` を消してから実行・レンダリングしてください。
+:::
+
+# はじめに
+
+## 到達目標
+
+1. `lm()` で重回帰を実行し、係数・標準誤差・t値・p値・調整済み $R^2$ を**日本語で正しく言い換える**こと
+2. 対数変換の4通りの係数解釈を使い分け、**実務上の金額換算**ができること
+3. ダミー変数・交互作用・非線形項を扱い、**限界効果**を計算できること
+4. 残差分析・VIF・ロバスト標準誤差・影響点検出で**モデルの健全性を診断**できること
+5. 「相関からの推定」と「因果推定」の違いを説明し、**操作変数法の発想**を理解すること
+6. 推定結果を**経営施策の損益試算**に翻訳できること
+
+## 環境構築（初回のみ）
+
+```{r}
+#| code-fold: true
+pacman::p_load(
+    tidyverse, broom, modelsummary, lmtest, sandwich, car,
+    marginaleffects, emmeans, rsample, yardstick, AER, fixest
+)
+```
+
+# ケース本文
+
+> **株式会社アオバコーヒー（架空）は全国300店舗のカフェチェーンです。**
+>
+> 来期予算審議で、Marketing本部は「**広告出稿費を10%削減したい。売上を落とさず削減できる**」と主張し、財務部は「根拠を示せ」と反発しています。
+>
+> あなたは企画部アナリストとして、全国300店舗の2024年度（12か月平均）データを使い、以下に答えます。
+>
+> - **Q1** 広告費が多い店舗は本当に売上が多いのか。その差は「広告の効果」か「もともと強い立地の店だから広告も多いのか」？
+> - **Q2** 店舗の性質（都市タイプ・商圏・競合・店齢・価格・規模）を統制すると、広告の売上効果はどのくらいか。**%で解釈**せよ。
+> - **Q3** 広告を10%削減すると売上・粗利はそれぞれ何円くらい動くか。**削減は実行すべきか**を根拠付きで90秒で説明せよ。
+
+# コードブック（`cafe_sales.csv`）
+
+| 変数名 | 型 | 内容 | 単位 |
+|---|---|---|---|
+| `store_id` | 整数 | 店舗ID（1–300） | – |
+| `city_type` | 文字列 | 都市タイプ（都心／駅周辺／郊外／住宅街） | – |
+| `open_years` | 数値 | 開店からの年数 | 年 |
+| `seats` / `staff` | 整数 | 座席数／従業員数 | 席・人 |
+| `pop_density` | 数値 | 商圏（半径1km）人口密度 | 千人/km² |
+| `competitors` | 整数 | 半径500mの競合店数 | 店 |
+| `price_avg` | 整数 | 平均注文単価 | 円 |
+| `delivery_ratio` | 数値 | デリバリー比率 | 比率 |
+| `parking` | 整数 | 駐車場台数 | 台 |
+| `ad_push` | 0/1 | 本部がランダムに選定した広告支援キャンペーン対象店（1=対象, 0=非対象） | – |
+| `ad_spend` | 数値 | **月平均広告出稿費** | 千円 |
+| `sales` | 数値 | **月平均売上** | 万円 |
+| `visitors` | 整数 | 月間客数 | 人 |
+
+# 全問共通のセットアップ
+
+まずデータを読み込み、以降の分析で使う対数変数やフラグ変数を作成します。
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(broom)
+
+city_lvl <- c("都心", "駅周辺", "郊外", "住宅街")
+
+cafe <- read_csv("cafe_sales.csv", show_col_types = FALSE) |>
+    mutate(
+        city_type   = factor(city_type, levels = city_lvl),
+        l_sales     = log(sales),
+        l_ad        = log(ad_spend),
+        l_price     = log(price_avg),
+        l_pop       = log(pop_density),
+        l_visitors  = log(visitors),
+        l_seats     = log(seats),
+        l_comp      = log1p(competitors),
+        new_store   = as.integer(open_years <= 3),
+        new_store_f = factor(new_store, levels = c(0L, 1L), labels = c("老店", "新店"))
+    )
+```
+
+モデル間でサンプル数（$n$）や $R^2$・$F$ 値を正しく比較できるよう、欠損を除いた共通の分析用データ `cafe_ana` を1回だけ作成しておきます。
+
+```{r}
+#| label: ana-data
+vars_needed <- c(
+    "l_sales", "l_ad", "l_price", "l_pop", "l_comp", "l_seats",
+    "open_years", "delivery_ratio", "city_type"
+)
+
+cafe_ana <- cafe |> drop_na(all_of(vars_needed))
+cafe_ana |> count()
+```
+
+# 第1部：基礎（相関 → 重回帰）
+
+## 問1 データの把握と「汚れ」発見
+
+**問い**：
+(a) データの型と分布を確認せよ。
+(b) 欠損（`NA`）はどの変数に何件あるか確認せよ。
+(c) 目立つ異常値はあるか確認せよ。
+(d) `ad_spend` の最大値がなぜ異常と考えられるか説明せよ。
+
+```{r}
+#| label: q1-1
+#| eval: false
+# ヒント: glimpse(), summarise(across(...)), slice_max() などを使って確認する
+```
+
+```{r}
+#| label: q1-2
+#| eval: false
+# ヒント: sales と log(sales) のヒストグラムを描いて分布の違いを確認する
+```
+
+## 問2 記述統計と可視化
+
+**問い**：
+(a) 主要変数（`sales`, `ad_spend`, `price_avg`, `pop_density`, `competitors`, `seats`, `staff`）の平均・SD・最小・最大・**変動係数（SD / 平均）**を表にせよ。
+(b) `l_ad` と `l_sales` の散布図＋回帰直線を描け。
+(c) 単なる相関係数から重回帰係数は予測できるか、自分の言葉で答えよ。
+
+```{r}
+#| label: q2-1
+#| eval: false
+# ヒント: pivot_longer() + group_by() + summarise() で記述統計表を作り、cor() で相関行列も確認する
+```
+
+```{r}
+#| label: q2-2
+#| eval: false
+# ヒント: ggplot(cafe, aes(l_ad, l_sales)) + geom_point() + geom_smooth(method = "lm")
+```
+
+## 問3 単回帰 → 重回帰（核心）
+
+**問い**：
+(a) `sales ~ ad_spend` の単回帰を推定し、傾きを「万円／千円」で解釈せよ。
+(b) 共通データ `cafe_ana` を使い、双対数モデル（`m_base`：`l_sales ~ l_ad + l_price + l_pop + l_comp + l_seats + open_years + I(open_years^2) + delivery_ratio + city_type`）を推定せよ。
+(c) 広告・価格・人口密度の係数を**弾力性**として解釈せよ。
+(d) 調整済み $R^2$ とモデル全体の $F$ 検定を確認し、係数の95%信頼区間を図示せよ。
+
+```{r}
+#| label: q3-1
+#| eval: false
+# (a) 単回帰モデル m1 を推定し、tidy(conf.int = TRUE) で確認する
+```
+
+```{r}
+#| label: q3-2
+#| eval: false
+# (b) 重回帰モデル m_base を推定し、係数・信頼区間・glance()・anova() を確認する
+```
+
+```{r}
+#| label: q3-3
+#| eval: false
+# (d) m_base の係数と95%信頼区間を geom_point() + geom_errorbarh() でプロットする
+```
+
+## 問4 ダミー変数の読み方
+
+**問い**：
+(a) `m_base` における `city_type` の基準水準は何か。
+(b) 「郊外」の係数を**都心との売上差（%）**に翻訳せよ（ヒント：$\exp(b) - 1$）。
+(c) `fct_relevel()` で基準水準を「郊外」に変えて再推定し、結果がどう変わったか説明せよ。
+
+```{r}
+#| label: q4-1
+#| eval: false
+# (b) city_type の係数を取り出し、exp(x) - 1 で % 差に換算する
+```
+
+```{r}
+#| label: q4-2
+#| eval: false
+# (c) city_ref = fct_relevel(city_type, "郊外") を作って再推定する
+```
+
+```{r}
+#| label: q4-3
+#| eval: false
+# 発展: emmeans(m_base, ~ city_type) |> pairs() で全ペアの差を確認する
+```
+
+## 問5 非線形：店齢の効果
+
+**問い**：
+(a) 開店年数の二乗項（`I(open_years^2)`）を含む `m_base` を使い、他変数を平均値に固定したときの売上の店齢パターンを図示せよ。
+(b) 売上が最大化する開店年数（頂点：$-b_1 / (2 b_2)$）を係数から計算せよ。
+(c) 「老舗なら広告を減らすべきか」に対して1行で答えよ。
+
+```{r}
+#| label: q5-1
+#| eval: false
+# ヒント: cafe_ana の数値変数を平均値で固定し、open_years = seq(.5, 20, length.out = 100) で predict() する
+```
+
+```{r}
+#| label: q5-2
+#| eval: false
+# ヒント: coef(m_base) から open_years と I(open_years^2) の係数を取り出して頂点を計算する
+```
+
+# 第2部：診断と改善
+
+## 問6 交互作用：広告効果は店齢で違うか
+
+**問い**：
+(a) `l_ad * new_store` の交互作用項を投入したモデル `m_int` を推定せよ。
+(b) 新店・老店それぞれの広告の限界効果（弾力性）を計算し、両者の差が統計的に有意か検定せよ。
+(c) 経営的な示唆を1〜2行で述べよ。
+
+```{r}
+#| label: q6-1
+#| eval: false
+# (a) m_int を推定し、l_ad と new_store に関連する係数を確認する
+```
+
+```{r}
+#| label: q6-2
+#| eval: false
+# (b) car::linearHypothesis() や手計算、marginaleffects::avg_slopes() で限界効果と有意性を確認する
+```
+
+## 問7 多重共線性
+
+**問い**：`m_base` に従業員数 `staff` を追加したモデル `m_mc` を推定せよ。
+(a) `l_seats` と `staff` の係数・標準誤差（SE）・t値がどう変わったか比較表を作れ。
+(b) VIF を手計算（$1 / (1 - R_j^2)$）および `car::vif()` で確認せよ。
+(c) なぜそのような変化が起きたのか説明せよ。
+
+```{r}
+#| label: q7-1
+#| eval: false
+# (a) m_mc を推定し、m_base と l_seats の estimate / std.error / statistic を並べて比較する
+```
+
+```{r}
+#| label: q7-2
+#| eval: false
+# (b) 各説明変数の補助回帰の R^2 から VIF を計算し、car::vif(m_mc) と照合する
+```
+
+## 問8 不均一分散とロバスト標準誤差
+
+**問い**：
+(a) `m_base` の予測値（`fitted`）と残差（`resid`）の散布図を描き、何が読み取れるか述べよ。
+(b) Breusch-Pagan（BP）検定（`lmtest::bptest()`）を実行せよ。
+(c) HC3 ロバスト標準誤差（`sandwich::vcovHC(m_base, type = "HC3")`）を計算し、通常の SE・t値と比較せよ。また、残差のばらつきが均一でない背景にどのような店舗の特徴がありそうか考察せよ。
+
+```{r}
+#| label: q8-1
+#| eval: false
+# (a) fitted(m_base) vs resid(m_base) の残差プロットを描く
+```
+
+```{r}
+#| label: q8-2
+#| eval: false
+# (b)(c) bptest(m_base) と sandwich::vcovHC(m_base, type = "HC3") によるロバストSE・t値比較表を作る
+```
+
+## 問9 外れ値と影響点
+
+**問い**：
+(a) `ad_spend` が極端に大きい異常店舗を特定せよ。
+(b) ハット値（レバレッジ）・Cook's D・標準化残差を計算し、Cook's D 上位5店舗を表にせよ。
+(c) 当該店舗を除外したモデルを推定し、除外前後で広告係数がいくつ動いたか確認せよ。また、**「外れ値＝削除すべき」かどうか**議論せよ。
+
+```{r}
+#| label: q9-1
+#| eval: false
+# (a)(b) slice_max(ad_spend) と hatvalues(), cooks.distance(), rstandard() を確認する
+```
+
+```{r}
+#| label: q9-2
+#| eval: false
+# (c) 異常店舗を除外したモデル m_no_out を推定し、m_base と l_ad の係数を比較・可視化する
+```
+
+## 問10 モデル選択の落とし穴
+
+**問い**：
+(a) `m_base` に駐車場台数 `parking` を追加すると、係数・p値はどうなるか確認せよ。
+(b) 売上とは全く無関係な正規乱数（ノイズ変数）を10個生成してそれぞれ回帰したとき、「5%水準で有意（$p < 0.05$）」になる変数は何個出るか実験せよ。
+(c) 変数を機械的に選ぶ `step()` の危険性を2行で説明せよ。
+
+```{r}
+#| label: q10-1
+#| eval: false
+# (a) update(m_base, . ~ . + parking) の結果を確認する
+```
+
+```{r}
+#| label: q10-2
+#| eval: false
+# (b) set.seed(1) で無作為ノイズ10個（noisy1〜noisy10）を作り、それぞれの単回帰の p 値を確認する
+```
+
+::: {.content-hidden}
+# 第3部：因果と応用
+
+## 問11 予測と因果は別物
+
+**問い**：
+(a) `cafe_ana` を 7:3 に分割（訓練データ・テストデータ）し、テストデータでの予測精度（RMSE・MAE・$R^2$）を計算せよ。
+(b) 広告費 `l_ad` を**外した**モデルとテスト RMSE を比較せよ。
+(c) 「予測精度への寄与」と「因果効果の大きさ」の違いを説明せよ。
+
+```{r}
+#| label: q11-1
+#| eval: false
+# ヒント: rsample::initial_split(cafe_ana, prop = .7, strata = city_type) と yardstick::rmse() を使う
+```
+
+```{r}
+#| label: q11-2
+#| eval: false
+# 広告あり・なしの予測 RMSE を比較し、実測値 vs 予測値の散布図を描く
+```
+
+## 問12 内生性と操作変数（IV / 2SLS）★最重要
+
+**問い**：
+(a) 広告支援キャンペーン対象ダミー `ad_push` について、対象群と非対象群で店舗属性（`open_years`, `seats`, `pop_density`, `price_avg`, `delivery_ratio`）の平均に差がないかランダム化チェック（平均比較・t検定）を行え。
+(b) 第1段階回帰（`l_ad ~ ad_push + 統制変数`）・誘導形回帰（`l_sales ~ ad_push + 統制変数`）を推定し、Wald比を計算せよ。
+(c) `AER::ivreg()` で2SLS推定を行い、重回帰（OLS）の結果と `modelsummary()` で並べて比較せよ。
+(d) OLS と 2SLS で広告の係数がどう変化したか、なぜその違いが生じるのか説明せよ。
+
+```{r}
+#| label: q12-1
+#| eval: false
+# (a) ad_push ごとの平均比較表と t.test() の p 値を確認する
+```
+
+```{r}
+#| label: q12-2
+#| eval: false
+# (b) 第1段階回帰 m_fs、誘導形回帰 m_rf、Wald比を計算する
+```
+
+```{r}
+#| label: q12-3
+#| eval: false
+# (c) AER::ivreg() で 2SLS を推定し、summary(iv, diagnostics = TRUE) と modelsummary() で比較する
+```
+:::
+
+# 発展：パネルデータと固定効果
+
+配布されたパネルデータ `cafe_panel.csv`（60店舗 × 24か月）を使います。
+
+## 問13 固定効果推定
+
+**問い**：
+(a) `cafe_panel.csv` を読み込み、プーリング OLS（`l_sales ~ l_ad + l_price + temp`）を推定せよ。
+(b) `fixest::feols()` で店舗固定効果・月固定効果（`| store + month`、クラスター標準誤差 `vcov = ~store`）を入れた推定を行い、プーリング OLS と比較せよ。
+(c) 時間不変変数 `seats` を固定効果モデルに追加すると何が起きるか確認し、その理由を説明せよ。
+
+```{r}
+#| label: q13-1
+#| eval: false
+panel <- read_csv("cafe_panel.csv", show_col_types = FALSE)
+# (a) プーリング OLS を推定する
+```
+
+```{r}
+#| label: q13-2
+#| eval: false
+# (b)(c) fixest::feols() で二元固定効果モデルと seats 追加モデルを推定する
+```
+
+# 係数解釈テンプレート（参照用）
+
+| 関数形 | 例 | 係数 $b$ の解釈 |
+|---|---|---|
+| lin–lin | `sales ~ ad_spend` | 広告費が1千円↑ → 売上は **$b$ 万円**↑ |
+| log–lin | `l_sales ~ seats` | 座席が1席↑ → 売上は **約 $100 \cdot b$ %**↑（厳密には $\exp(b)-1$） |
+| lin–log | `sales ~ log(price_avg)` | 価格が1%↑ → 売上は **$b/100$ 万円**↑ |
+| **log–log** | `l_sales ~ l_ad` | 広告費が1%↑ → 売上は **$b$ %**↑（**弾力性**） |
+
+**経営レポート用の記述テンプレート**
+
+> 「その他の条件が同じであれば、広告出稿費が1%多い店舗では月間売上は約 **◯.◯◯%** 高いと推定された（95%CI [L, U]、$n =$ ◯◯◯、調整済み $R^2 =$ ◯.◯◯）。実務換算すると、月間広告費 ◯◯ 万円の店舗で広告を10%増やすと売上は約 **◯◯万円** 程度上昇すると試算される。ただし本推定は店舗の"魅力"という観測不能要因を統制しきれていないため、因果効果としての解釈には注意が必要である（操作変数推定では ◯.◯◯）。」
+
+# 授業時間割の目安
+
+| 回 | 内容 | 該当する問 |
+|---|---|---|
+| 1（90分） | 回帰の考え方・単回帰→重回帰・係数解釈 | 問1–5 |
+| 2（90分） | 条件の診断と改善 | 問6–10 |
+| 3（90分・発展） | パネルデータと固定効果 | 問13 |
+| レポート | 提言作成 | 問15 |
+
+<!-- 非表示中：| 3（90分） | 予測と因果・操作変数 | 問11–12 | -->
+
+# レポート課題（問15）：「社長への提言」
+
+> **課題**：Marketing本部は「広告費10%削減」を主張している。以下に答えよ（2000字）。
+>
+> 1. 広告費を10%削減した場合、月間売上は何%・何万円変化すると推定されるか（点推定と95%CI）。
+> 2. 粗利率60%とすると、削減による**粗利への純影響**はいくらか（売上減と広告費減を両側で計算）。
+> 3. 新店・老店で示唆は変わるか。
+> 4. 価格を3%値上げする場合、売上・客数・粗利はそれぞれどう動くか。
+> 5. 本推定の**限界（内生性・外挿・単年度データ）**を3点挙げ、それぞれを解消する追加データ・手法を1つずつ提案せよ。
+
+## 損益試算の作業スペース
+
+```{r}
+#| label: q15-calc
+#| eval: false
+# ヒント:
+# - 粗利率 margin <- 0.60
+# - 広告費は千円単位、売上は万円単位なので、単位（÷10）に注意する
+# - 純影響 = 広告費削減額（万円） - 粗利減少額（万円）
+```
+
+## 評価ルーブリック（100点）
+
+| 観点 | 配点 | 高得点の条件 |
+|---|---|---|
+| 実行の正確性 | 20 | 再現可能なコード、分析データを明示的に固定、欠損・外れ値処理を宣言 |
+| 係数解釈の正確性 | 25 | 関数形に応じた解釈、「他条件同じなら」句の使用、$\exp(b)-1$ の区別 |
+| 不確実性の扱い | 15 | 信頼区間・$n$・$R^2$ を必ず併記 |
+| 因果推論の妥当性 | 20 | 内生性を指摘し、IV／固定効果など**具体的手法**を提示 |
+| 経営的示唆 | 20 | 金額換算まで行き、推奨／非推奨を明示し限界を3点述べる |
+
+# 付録：レポート雛形（`report.qmd`）
+
+以下をコピーして `report.qmd` の先頭に貼り付けます。
+
+```{r}
+#| label: template
+#| eval: false
+# ---- report.qmd の先頭 ----
+# ---
+# title: "広告費削減の提言"
+# author: "氏名"
+# format: docx
+# ---
+#
+# ## 1. データと前処理
+# (共通セットアップのコードを貼付)
+#
+# ## 2. 分析
+# (m_base / m_int / iv を推定し、modelsummary で1表にまとめる)
+#
+# ## 3. 結果の解釈(係数テンプレート使用)
+# ## 4. 診断(残差・VIF・ロバストSE・影響点)
+# ## 5. 経営的提言(損益試算)
+# ## 6. 限界と今後の検証
+```
+
+::: {.callout-important}
+本データは完全な架空データです。実在の企業・団体・数値とは一切関係ありません。
+:::

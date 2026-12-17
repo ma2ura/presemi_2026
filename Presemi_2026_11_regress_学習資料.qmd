@@ -1,0 +1,1300 @@
+---
+title: |
+  <b>プレゼミ</b> <br>
+  <span style="color: #282A36; ">回帰分析 学習資料 : 基礎の基礎から重回帰分析まで</span>
+subtitle: "カフェチェーンの売上分析続編"
+author: "Soichi Matsuura"
+format:
+  revealjs:
+    theme: ["default", "dracula.scss"]
+    transition: convex
+    slide-number: true
+    code-line-numbers: false
+    highlight-style: github
+    html-math-method: katex
+    width: 1400
+    height: 800
+    footer: "Ritsumeikan University, Business Administration"
+    logo: "img/rits_logo.png"
+    controls: true
+execute:
+  echo: true
+  warning: false
+  message: false
+css: [mystyle.css, slide-fit.css]
+---
+
+```{r}
+#| purl: false
+#| echo: false
+pacman::p_load(tidyverse, broom, scales)
+# スライドの図で日本語が □ にならないようにする（教員側の描画設定）
+if (.Platform$OS.type == "windows") {
+    grDevices::windowsFonts(jp = grDevices::windowsFont("Meiryo"))
+    theme_set(theme_minimal(base_family = "jp", base_size = 15))
+} else {
+    theme_set(theme_minimal(base_family = "Hiragino Sans", base_size = 15))
+}
+options(pillar.print_max = 20, pillar.print_min = 20, width = 110)
+f1 <- function(x) sprintf("%.1f", x)
+f2 <- function(x) sprintf("%.2f", x)
+f3 <- function(x) sprintf("%.3f", x)
+fmt_n <- function(x) {  # 3桁カンマ付きの文字列
+    sapply(x, function(v) {
+        if (is.na(v)) return("NA")
+        if (v == floor(v)) formatC(v, format = "d", big.mark = ",")
+        else formatC(v, format = "f", digits = 1, big.mark = ",")
+    }) |> as.character()
+}
+
+# ============================================================
+# データ読み込み：Presemi_2026_11_regress.qmd が生成する架空データ
+# ============================================================
+cafe <- read_csv("data/cafe_sales.csv", show_col_types = FALSE)
+city_lvl <- c("都心", "駅周辺", "郊外", "住宅街")
+cafe <- cafe |>
+    mutate(
+        city_type = factor(city_type, levels = city_lvl),
+        l_sales = log(sales),        # log(月間売上)
+        l_ad    = log(ad_spend),     # log(月平均広告費)
+        l_price = log(price_avg),    # log(平均注文単価)
+        l_pop   = log(pop_density),  # log(人口密度)
+        l_seats = log(seats),        # log(座席数)
+        l_comp  = log1p(competitors) # log(1+競合店数)
+    )
+
+# 分析データを1回だけ作って全モデルで共有（モデル間の n・R² を比較可能にする）
+vars_needed <- c("l_sales", "l_ad", "l_price", "l_pop", "l_comp", "l_seats",
+                 "open_years", "delivery_ratio", "city_type")
+n_raw   <- nrow(cafe)
+cafe_ana <- cafe |> drop_na(all_of(vars_needed))
+n_ana   <- nrow(cafe_ana)
+
+# --- 本番の回帰（表示用コードと同一内容） ---
+m_lin  <- lm(sales ~ ad_spend, data = cafe_ana)              # 単回帰（lin-lin）
+m_log  <- lm(l_sales ~ l_ad, data = cafe_ana)                # 単回帰（log-log・弾力性）
+m_base <- lm(
+    l_sales ~ l_ad + l_price + l_pop + l_comp + l_seats +
+        open_years + delivery_ratio + city_type,
+    data = cafe_ana
+)
+
+mb <- tidy(m_base, conf.int = TRUE)
+gl <- glance(m_base)
+fa <- anova(lm(l_sales ~ 1, data = cafe_ana), m_base)
+F_val <- fa$F[2]
+p_F   <- fa$`Pr(>F)`[2]
+
+b_ad    <- coef(m_base)[["l_ad"]]
+b_price <- coef(m_base)[["l_price"]]
+b_pop   <- coef(m_base)[["l_pop"]]
+b_deliv <- coef(m_base)[["delivery_ratio"]]
+
+r_ad_sales <- cor(cafe_ana$ad_spend, cafe_ana$sales)
+r_l_ad     <- cor(cafe_ana$l_ad, cafe_ana$l_sales)
+mean_ad    <- mean(cafe_ana$ad_spend)
+mean_sales <- mean(cafe_ana$sales)
+
+b_all  <- coef(m_base)
+city_pct <- round((exp(b_all[grep("^city_type", names(b_all))]) - 1) * 100, 1)
+```
+
+```{r}
+#| purl: false
+#| echo: false
+# 実務換算（広告10%削減の損益試算）に使う数値
+elast       <- b_ad                       # 弾力性（%→%）
+elast_low   <- mb |> filter(term == "l_ad") |> pull(conf.low)
+elast_high  <- mb |> filter(term == "l_ad") |> pull(conf.high)
+sales_chg   <- mean_sales * elast * 0.10  # 広告10%減の売上減（万円）
+margin      <- 0.60                       # 粗利率
+profit_chg  <- sales_chg * margin         # 粗利減（万円）
+ad_save     <- mean_ad * 0.10 / 10        # 広告費減（千円→万円）
+net_chg     <- ad_save - profit_chg       # 純影響（万円）
+profit_low  <- mean_sales * elast_low * 0.10 * margin
+net_low     <- ad_save - profit_low       # 95%CI下限での純影響（万円）
+
+# データの汚れ確認用（動的取得）
+na_ad       <- sum(is.na(cafe$ad_spend))
+na_dl       <- sum(is.na(cafe$delivery_ratio))
+ad_max_row  <- cafe |> slice_max(ad_spend, n = 1, with_ties = FALSE)
+ad_med      <- median(cafe$ad_spend, na.rm = TRUE)
+store7_row  <- cafe |> filter(store_id == 7)
+```
+## 回帰分析 学習資料
+
+::: {.code-output style="text-align:center; margin-top: 1.6em; font-size: 1.1em;"}
+**「広告費が多い店舗は、本当に売上が多いのか？」**<br><br>
+この資料は、`Presemi_2026_11_regress.qmd`（実践演習）の内容を理解するための<br>
+<span class="markp">**回帰分析の学習資料**</span>です。<br>
+回帰分析の**基礎の基礎**から**重回帰分析**までを、<br>
+**Rで実装 → 結果の解釈**まで一気に修得します。
+:::
+
+::: {.notes}
+対象：経営学部2年生（統計・プログラミング未習前提）。
+Presemi_2026_11_regress.qmd は「実践演習」として高度な内容（交互作用・IV・固定効果など）も含むが、
+その前の土台である「相関→単回帰→重回帰→解釈」を1冊の自学用スライドにまとめたもの。
+データは data/cafe_sales.csv（架空のカフェチェーン300店舗。実在の企業とは無関係）。
+:::
+
+## この資料のねらい {.smaller}
+
+::: {.columns}
+::: {.column width="60%"}
+::: {.code-output}
+**学習の目標（この資料を読み終えたら）**
+
+1. 相関と回帰の違いを説明できる
+2. `lm()` で単回帰を実行し、出力（係数・t値・p値・R²）を**日本語で言い換えられる**
+3. 対数変換と**弾力性**の解釈ができる
+4. `lm()` で重回帰を実行し、**「他の条件が同じなら」という純粋な効果（偏回帰係数）**を解釈できる
+5. ダミー変数・調整済みR²を読み解ける
+6. 係数を**経営判断（金額換算）**に落とし込める
+:::
+:::
+::: {.column width="40%"}
+::: {.code-output}
+**進め方**
+
+- コードは**写して実行**する
+- 出力の数値は、解説と**行き来して**読む
+- 各部の終わりの「解釈テンプレート」を**声に出して**読んでみる
+:::
+
+::: {.code-output style="margin-top: 0.6em;"}
+データは教学目的の**完全な架空データ**です。
+実在の企業・数値とは一切関係ありません。
+:::
+:::
+:::
+
+::: {.notes}
+11_regress.qmd の到達目標1〜2に対応する部分のみ。
+残る目標（診断・IV・パネル）は最後の「次の一歩」スライドで接続を示す。
+:::
+
+## 学習の地図 {.smaller}
+
+```{=html}
+<svg viewBox="0 0 1320 155" style="width:100%;max-height:220px;height:auto;" role="img" aria-label="学習の地図：データから経営判断へ">
+  <defs><marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#888"/></marker></defs>
+  <rect x="10" y="30" width="230" height="95" rx="14" fill="#eef1fa" stroke="#879dde" stroke-width="3"/>
+  <text x="125" y="70" text-anchor="middle" font-size="21" font-weight="bold" fill="#4a6fd4">STEP 0</text>
+  <text x="125" y="100" text-anchor="middle" font-size="16" fill="#333">データとケース</text>
+
+  <rect x="290" y="30" width="230" height="95" rx="14" fill="#f5f0fb" stroke="#8556c7" stroke-width="3"/>
+  <text x="405" y="64" text-anchor="middle" font-size="21" font-weight="bold" fill="#8556c7">STEP 1</text>
+  <text x="405" y="92" text-anchor="middle" font-size="16" fill="#333">相関 → 単回帰</text>
+  <text x="405" y="113" text-anchor="middle" font-size="13" fill="#666">lm() と出力の読み方</text>
+
+  <rect x="570" y="30" width="230" height="95" rx="14" fill="#f5f0fb" stroke="#8556c7" stroke-width="3"/>
+  <text x="685" y="64" text-anchor="middle" font-size="21" font-weight="bold" fill="#8556c7">STEP 2</text>
+  <text x="685" y="92" text-anchor="middle" font-size="16" fill="#333">対数と弾力性</text>
+  <text x="685" y="113" text-anchor="middle" font-size="13" fill="#666">係数の言い方テンプレート</text>
+
+  <rect x="850" y="30" width="230" height="95" rx="14" fill="#fbe3f1" stroke="#e3439e" stroke-width="3"/>
+  <text x="965" y="64" text-anchor="middle" font-size="21" font-weight="bold" fill="#e3439e">STEP 3</text>
+  <text x="965" y="92" text-anchor="middle" font-size="16" fill="#333">重回帰分析</text>
+  <text x="965" y="113" text-anchor="middle" font-size="13" fill="#666">統制・ダミー・R²</text>
+
+  <rect x="1130" y="30" width="180" height="95" rx="14" fill="#fdeef6" stroke="#e3439e" stroke-width="3"/>
+  <text x="1220" y="70" text-anchor="middle" font-size="21" font-weight="bold" fill="#e3439e">STEP 4</text>
+  <text x="1220" y="100" text-anchor="middle" font-size="15" fill="#333">経営判断へ</text>
+
+  <line x1="242" y1="77" x2="283" y2="77" stroke="#888" stroke-width="3" marker-end="url(#arr)"/>
+  <line x1="522" y1="77" x2="563" y2="77" stroke="#888" stroke-width="3" marker-end="url(#arr)"/>
+  <line x1="802" y1="77" x2="843" y2="77" stroke="#888" stroke-width="3" marker-end="url(#arr)"/>
+  <line x1="1082" y1="77" x2="1123" y2="77" stroke="#888" stroke-width="3" marker-end="url(#arr)"/>
+</svg>
+```
+
+::: {.code-output}
+**STEP 0**：ケースとデータを用意する　→　**STEP 1〜2**：2変数の関係から始める（相関・単回帰・弾力性）<br>
+**STEP 3**：さまざまな要因を同時に統制する（重回帰）　→　**STEP 4**：係数を「売上◯万円」に翻訳して社長に答える
+:::
+
+::: {.notes}
+この地図に沿って進む。各STEPの終わりに「解釈テンプレート」を置く。
+STEP 1〜2 は 11_regress.qmd の「第1部:基礎」問1〜3、STEP 3 は問3・問4、STEP 4 はレポート課題（問15）に対応。
+:::
+
+# STEP 0：ケースとデータ
+
+## ケース：アオバコーヒーの板挟み {.smaller}
+
+> **株式会社アオバコーヒー（架空）は全国300店舗のカフェチェーンです。**
+>
+> 来期予算審議で、Marketing本部は
+> 「**広告出稿費を10%削減したい。売上を落とさず削減できる**」
+> と主張し、財務部は「根拠を示せ」と反発しています。
+
+::: {.columns}
+::: {.column width="60%"}
+::: {.code-output}
+あなたは企画部アナリストとして、
+全国300店舗の2024年度（12か月平均）データを使い、答えます。
+
+- **Q1** 広告費が多い店舗は本当に売上が多いのか？
+- **Q2** 店舗の性質を統制すると、広告の売上効果はどのくらいか？（**%で解釈**）
+- **Q3** 広告を10%削減すると売上・粗利はいくら変わる？
+  **削減は実行すべきか**を根拠付きで説明せよ。
+:::
+:::
+::: {.column width="40%"}
+::: {.code-output}
+**この資料のゴール**
+
+Q1 → **相関と単回帰**（STEP 1）
+
+Q2 → **重回帰分析**（STEP 3）
+
+Q3 → **係数の金額換算**（STEP 4）
+
+<span class="marky">回帰分析を1から覚えて、
+このケースに答えられるようになる</span>のが目標です。
+:::
+:::
+:::
+
+::: {.notes}
+11_regress.qmd の「ケース本文（学生配布用）」と同じ設定。
+データ生成の仕掛け（売上に正の効果を持ち広告費とも相関する「観測できない店舗の魅力」）は
+STEP 3 の「なぜ重回帰が必要か」で回収する。
+:::
+
+## データ：`data/cafe_sales.csv` {.smaller}
+
+::: {.columns}
+::: {.column width="60%"}
+::: {.code-output}
+| 変数名 | 内容 | 単位 |
+|---|---|---|
+| `city_type` | 都市タイプ（都心/駅周辺/郊外/住宅街） | – |
+| `open_years` | 開店からの年数 | 年 |
+| `seats` / `staff` | 座席数 / 従業員数 | 席・人 |
+| `pop_density` | 商圏（半径1km）人口密度 | 千人/km² |
+| `competitors` | 半径500mの競合店数 | 店 |
+| `price_avg` | 平均注文単価 | 円 |
+| `delivery_ratio` | デリバリー比率（0〜1） | 比率 |
+| `ad_spend` | **月平均広告出稿費** | 千円 |
+| `sales` | **月平均売上** | 万円 |
+| `visitors` | 月間客数 | 人 |
+:::
+:::
+::: {.column width="40%"}
+::: {.code-output}
+**分析の問いの中心**
+
+- 説明変数（X）：**広告費 `ad_spend`**
+- 被説明変数（Y）：**売上 `sales`**
+
+そして Q2 のために、
+**価格・人口密度・競合・座席数・店齢・デリバリー比率・都市タイプ**を
+「統制変数」として使います。
+:::
+
+::: {.code-output style="margin-top: 0.5em;"}
+**最初に実行するコード**：
+
+```r
+library(tidyverse)
+library(broom)
+cafe <- read_csv("data/cafe_sales.csv",
+                 show_col_types = FALSE)
+```
+:::
+:::
+:::
+
+::: {.notes}
+コードブックは 11_regress.qmd の「コードブック」章と同一。
+1行=1店舗の横断データ（cross-section）。時系列ではない点に注意。
+:::
+
+## まずデータを「疑う」：汚れと発見 {.smaller}
+
+```{r}
+#| echo: false
+#| fig-height: 3.5
+#| fig-width: 9.2
+#| fig-align: center
+sales_mean <- mean(cafe$sales, na.rm = TRUE)
+sales_med  <- median(cafe$sales, na.rm = TRUE)
+cafe |>
+    ggplot(aes(x = sales)) +
+    geom_histogram(bins = 30, fill = "#879dde", alpha = .8) +
+    geom_vline(xintercept = sales_med, colour = "#4a6fd4", linetype = "dashed", linewidth = 0.9) +
+    geom_vline(xintercept = sales_mean, colour = "#e3439e", linetype = "solid", linewidth = 0.9) +
+    annotate("text", x = sales_mean + 90, y = 78, label = paste0("青破線：中央値 ", fmt_n(sales_med), " 万円"),
+             hjust = 0, colour = "#4a6fd4", fontface = "bold", size = 4.2) +
+    annotate("text", x = sales_mean + 90, y = 62, label = paste0("赤実線：平均 ", fmt_n(round(sales_mean)), " 万円"),
+             hjust = 0, colour = "#e3439e", fontface = "bold", size = 4.2) +
+    scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+    labs(
+        title = "月間売上の分布（万円）",
+        subtitle = paste0("右に尾を引く（skewed）分布：最大値 ", fmt_n(max(cafe$sales, na.rm = TRUE)),
+                          " 万円 vs 中央値 ", fmt_n(sales_med), " 万円"),
+        x = "月間売上（万円）", y = "店舗数"
+    )
+```
+
+::: {.code-output}
+- **欠損**：`ad_spend` に **`r na_ad` 件**、`delivery_ratio` に **`r na_dl` 件** の NA（`summary(cafe)` で確認）
+- **外れ値・異常値**：広告費最大 **`r fmt_n(ad_max_row$ad_spend)` 千円** の`r ad_max_row$store_id`番店（超大型店・売上`r fmt_n(ad_max_row$sales)`万円）に加え、**7番店**は売上`r fmt_n(store7_row$sales)`万円に対して広告費 **`r fmt_n(store7_row$ad_spend)` 千円**（中央値`r fmt_n(ad_med)`千円の4倍超）と不自然に突出（`slice_max(cafe, ad_spend, n = 5)` で発見）
+- 売上は**右に歪んだ分布**（平均 `r fmt_n(round(sales_mean))` ＞ 中央値 `r fmt_n(sales_med)` 万円）→ **STEP 2 で対数変換する理由**
+:::
+
+::: {.notes}
+11_regress.qmd 問1「データの把握と汚れ発見」に対応。
+DGP上、7番店の広告費は**桁誤り（本来の約8倍）**として仕込まれており、
+「まずデータを疑う」習慣づけがねらい。実務でも欠損・桁誤り・外れ値は普通に出てくる。
+234番店は売上も4,221万円と最大の超大型店、7番店は売上715万円なのに広告費1,232千円という不自然な異常点。
+fmt_n() は数値に3桁カンマを入れるヘルパー（資料先頭のチャンクで定義）。
+:::
+
+## 分析前の準備：対数変換と因子化 {.smaller}
+
+```{r}
+#| eval: false
+city_lvl <- c("都心", "駅周辺", "郊外", "住宅街")
+
+cafe <- cafe |>
+    mutate(
+        city_type = factor(city_type, levels = city_lvl),
+        l_sales   = log(sales),        # log(月間売上)
+        l_ad      = log(ad_spend),     # log(月平均広告費)
+        l_price   = log(price_avg),    # log(平均注文単価)
+        l_pop     = log(pop_density),  # log(人口密度)
+        l_seats   = log(seats),        # log(座席数)
+        l_comp    = log1p(competitors) # log(1 + 競合店数)
+    )
+```
+
+::: {.columns}
+::: {.column width="50%"}
+::: {.code-output}
+**なぜ `competitors` だけ `log1p()` ？**
+
+- 競合店数が **0店** の店舗がある
+- `log(0)` は **−∞（計算不能）** になってしまう
+- `log1p(x)` = **`log(1 + x)`** を使えば 0 でも安全に対数変換できる（`log1p(0) = 0`）
+:::
+:::
+::: {.column width="50%"}
+::: {.code-output}
+**なぜ `factor(..., levels = ...)` ？**
+
+- カテゴリ変数は先頭のレベルが**基準（参照水準）**になる
+- `levels` を指定しないと文字コード順に並んでしまい、**都心が基準にならない**
+- 最初に順番を固定しておくのが鉄則
+:::
+:::
+:::
+
+::: {.notes}
+学生がコードをそのまま写経して動くように、setup チャンクで行っている前処理を明示するスライド。
+log1p() と factor() の基準水準設定は、実務・レポートでもつまずきやすい重要ポイント。
+:::
+
+## 分析データを固定する {.smaller}
+
+```{r}
+#| eval: false
+vars_needed <- c("l_sales", "l_ad", "l_price", "l_pop", "l_comp", "l_seats",
+                 "open_years", "delivery_ratio", "city_type")
+
+cafe_ana <- cafe |> drop_na(all_of(vars_needed))
+nrow(cafe_ana)   # -> 280
+```
+
+::: {.columns}
+::: {.column width="60%"}
+::: {.code-output}
+`drop_na()`：**分析に使う変数に欠損が1つでもあれば行ごと除外**する関数
+
+300店舗 −（欠損の重複除く）→ **`r n_ana` 店舗**が分析対象
+:::
+
+::: {.code-output style="margin-top: 0.5em;"}
+**重要**：分析対象データを**1回だけ**作って、
+以降の**すべてのモデルで共有**します。
+
+こうしないと、モデルごとに使われる店舗とサンプル数 $n$ が変わり、
+**R²・F値を正しく比較できなくなります**（11_regress.qmd よくある誤答 #9）。
+:::
+:::
+::: {.column width="40%"}
+::: {.code-output}
+**モデル間のデータがズレると？**
+
+- 変数を足すたびに**分析対象の店舗集合が変わる**
+- 予測しにくい店が欠損で抜けただけでも、**見かけ上 R² が上がったように見える**
+
+→ **同じデータ（`cafe_ana`）で比較する**のが大原則
+:::
+:::
+:::
+
+::: {.notes}
+11_regress.qmd「全問共通のセットアップ」に対応。
+cafe_ana（n=280）を全スライドで使う。以降のすべての数値はこの280店舗からのもの。
+:::
+
+# STEP 1：相関 → 単回帰
+
+## 相関：2つの変数は連動しているか {.smaller}
+
+```{r}
+#| echo: false
+#| fig-height: 3.6
+#| fig-width: 9.2
+#| fig-align: center
+cafe_ana |>
+    ggplot(aes(x = l_ad, y = l_sales)) +
+    geom_point(alpha = .35, colour = "#879dde", size = 2) +
+    geom_smooth(method = "lm", formula = y ~ x, colour = "#e3439e", linewidth = 1) +
+    labs(
+        title = paste0("広告費と売上（log-log）：相関 r = ", f2(r_l_ad)),
+        subtitle = "点が右上がりに並ぶ = 広告費が多い店は売上も多い",
+        x = "log(月間広告費［千円］)", y = "log(月間売上［万円］)"
+    )
+```
+
+::: {.code-output}
+**相関係数 r**：2つの変数が直線的に一緒に動く強さを **−1〜＋1** で表す数値
+
+- `cor(cafe_ana$l_ad, cafe_ana$l_sales)` = **`r f2(r_l_ad)`** → 中程度の正の相関（目安：0.2〜0.4 弱い、0.4〜0.7 中程度、0.7〜 強い）
+- **注意**：相関は「一緒に動く」だけで、**広告が売上を増やした（因果関係）とはまだ言えない**
+:::
+
+::: {.notes}
+11_regress.qmd 問2 に対応。
+log-log の散布図に geom_smooth(method="lm") を重ねると回帰直線が見える。
+相関は「一緒に動く」だけで「原因と結果」は言えない、という伏線をここで貼る。
+:::
+
+## 相関 ≠ 回帰 {.smaller}
+
+::: {.columns}
+::: {.column width="50%"}
+::: {.code-output}
+**相関（correlation）**
+
+- 「2変数は一緒に動くか？」を **1つの数字（r）** で要約
+- X と Y を入れ替えても同じ値（因果の方向はわからない）
+- `cor()` 一発
+:::
+
+::: {.code-output style="margin-top: 0.5em;"}
+**回帰（regression）**
+
+- 「Xが1単位変わると **Yは何単位変わるか？**」を **直線（または曲線）の式** で表す
+- 傾き＝**係数** として解釈できる
+- `lm()` で推定（**最小二乗法 OLS**）
+:::
+:::
+::: {.column width="50%"}
+```{=html}
+<svg viewBox="0 0 600 285" style="width:100%;max-height:330px;height:auto;" role="img" aria-label="相関と回帰の違い">
+  <text x="160" y="30" font-size="19" font-weight="bold" fill="#8556c7" text-anchor="middle">相関：互いに動く（r のみ）</text>
+  <line x1="55" y1="65" x2="55" y2="235" stroke="#444" stroke-width="2"/>
+  <line x1="55" y1="235" x2="275" y2="235" stroke="#444" stroke-width="2"/>
+  <circle cx="85" cy="215" r="5" fill="#879dde"/><circle cx="125" cy="180" r="5" fill="#879dde"/>
+  <circle cx="155" cy="198" r="5" fill="#879dde"/><circle cx="195" cy="138" r="5" fill="#879dde"/>
+  <circle cx="225" cy="155" r="5" fill="#879dde"/><circle cx="250" cy="110" r="5" fill="#879dde"/>
+  <text x="165" y="268" font-size="15" fill="#666" text-anchor="middle">X（広告費）</text>
+  <text x="32" y="150" font-size="15" fill="#666" text-anchor="middle" transform="rotate(-90 32 150)">Y（売上）</text>
+
+  <text x="465" y="30" font-size="19" font-weight="bold" fill="#e3439e" text-anchor="middle">回帰：残差の二乗和を最小にする直線</text>
+  <line x1="355" y1="65" x2="355" y2="235" stroke="#444" stroke-width="2"/>
+  <line x1="355" y1="235" x2="580" y2="235" stroke="#444" stroke-width="2"/>
+  <line x1="365" y1="228" x2="570" y2="100" stroke="#e3439e" stroke-width="3"/>
+  <!-- 残差（点と直線の縦のズレ） -->
+  <line x1="425" y1="180" x2="425" y2="191" stroke="#e3439e" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <line x1="455" y1="198" x2="455" y2="172" stroke="#e3439e" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <line x1="495" y1="138" x2="495" y2="147" stroke="#e3439e" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <line x1="525" y1="155" x2="525" y2="128" stroke="#e3439e" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <circle cx="385" cy="215" r="5" fill="#879dde"/><circle cx="425" cy="180" r="5" fill="#879dde"/>
+  <circle cx="455" cy="198" r="5" fill="#879dde"/><circle cx="495" cy="138" r="5" fill="#879dde"/>
+  <circle cx="525" cy="155" r="5" fill="#879dde"/><circle cx="550" cy="110" r="5" fill="#879dde"/>
+  <text x="468" y="88" font-size="16" font-weight="bold" fill="#e3439e" text-anchor="middle">ŷ = a + b·x</text>
+  <text x="468" y="268" font-size="15" fill="#666" text-anchor="middle">X（広告費）</text>
+</svg>
+```
+:::
+:::
+
+::: {.code-output}
+回帰分析は「**Xが1単位増えるとYは平均何単位増えるか**」を**傾き b（係数）**で答える方法。
+各データ点と直線の縦のズレ（**残差**）の二乗和が最小になる直線を引くのが**最小二乗法（OLS）**です。
+:::
+
+::: {.notes}
+相関行列は重回帰の「健康診断」でも使えるが、単独では因果を言えない。
+回帰の目的を「傾きの推定」として定義し直し、最小二乗法（OLS）の直感（残差の二乗和最小）をここで押さえる。
+:::
+
+## 単回帰：広告費1千円→売上何万円？ {.smaller}
+
+```{r}
+#| eval: false
+m_lin <- lm(sales ~ ad_spend, data = cafe_ana)
+tidy(m_lin)   # broom::tidy() で回帰結果を見やすい表に整形
+```
+
+```{r}
+#| echo: false
+tidy(m_lin) |>
+    mutate(
+        estimate  = round(estimate, 3),
+        std.error = round(std.error, 3),
+        statistic = round(statistic, 2),
+        p.value   = ifelse(p.value < 0.001, "<0.001", sprintf("%.3f", p.value))
+    ) |>
+    print()
+```
+
+::: {.code-output}
+**書き方の型**：`lm( 被説明変数 ~ 説明変数, data = データ名 )`
+
+`~`（チルダ）は「**何によって予測（説明）されるか**」を表す記号。
+`sales ~ ad_spend` は「売上（万円）を、広告費（千円）で説明する」。
+:::
+
+::: {.notes}
+11_regress.qmd 問3(a)。Day6-7 で学んだ simple regression の lm() と同じ構文。
+tidy() は broom パッケージの関数で、lm の出力を表（tibble）に変換する。
+:::
+
+## 出力の読み方（単回帰） {.smaller}
+
+| 出力名（`tidy()` / `summary()`） | 意味 | この結果 |
+|---|---|---|
+| `(Intercept)` | X=0 のときの予測値 a（※データ範囲外なら深読みしない） | `r round(coef(m_lin)[1], 1)` 万円 |
+| `ad_spend`（`estimate`） | **傾き b**（広告費1千円↑ → 売上の平均変化） | **`r f2(coef(m_lin)[2])` 万円** |
+| `std.error`（`Std. Error`） | 推定のばらつき（小さいほど正確） | `r round(summary(m_lin)$coefficients[2,2], 3)` |
+| `statistic`（`t value`） | 係数 ÷ SE（目安：**`|t| ≧ 2`** なら5%水準で有意） | `r round(summary(m_lin)$coefficients[2,3], 1)` |
+| `p.value`（`Pr(>|t|)`） | **p値**（小さいほど「偶然ではなさそう」） | `r ifelse(summary(m_lin)$coefficients[2,4] < 0.001, "<0.001", round(summary(m_lin)$coefficients[2,4], 3))` |
+
+::: {.code-output}
+**係数の読み方**：広告費が **1千円多い**店舗は、
+売上は平均 **`r f2(coef(m_lin)[2])` 万円多い**と推定される。
+
+**p値の読み方**：p < 0.001 → 「広告費と売上の関係が**ない（真の傾き=0）**と仮定したとき、
+これほど大きな傾きが偶然出る確率は0.1%未満」→ **関係ありと考える**のが妥当。
+:::
+
+::: {.notes}
+「万円/千円」で解釈させる。1千円→1.12万円という比率は直感的にはわかりにくいので、
+「広告費を10万円（100千円）多い店は約112万円多い」などの換算もさせる。
+t値とp値は対応している（|t|が大きい→pが小さい）。切片はX=0（広告費0円）がデータ範囲外（外挿）なので単独で深読みしない。
+:::
+
+## 当てはまりの良さ：R² と F検定 {.smaller}
+
+```{r}
+#| echo: false
+glance(m_lin) |>
+    select(r.squared, adj.r.squared, sigma, statistic, p.value) |>
+    mutate(
+        across(c(r.squared, adj.r.squared), \(x) round(x, 3)),
+        sigma = round(sigma, 1),
+        statistic = round(statistic, 1),
+        p.value = ifelse(p.value < 0.001, "<0.001", sprintf("%.3f", p.value))
+    ) |>
+    print()
+```
+
+::: {.columns}
+::: {.column width="50%"}
+::: {.code-output}
+**決定係数 R²**：Yのばらつきのうち、
+モデル（回帰直線）が説明できる割合（**0〜1**）。
+
+この単回帰の R² = **`r round(glance(m_lin)$r.squared * 100)`%**
+
+→ 売上のばらつきは **`r round(glance(m_lin)$r.squared * 100)`%しか説明できない**。
+**残りの`r 100 - round(glance(m_lin)$r.squared * 100)`%は他の要因**（価格・立地・競合など）。
+:::
+
+::: {.code-output style="margin-top: 0.5em;"}
+**F検定**（`glance()` の `statistic`, `p.value`）：
+「すべての説明変数の係数が同時にゼロ（＝モデルに説明力がない）」という仮説を検定し、**モデル全体が有意か**を確認する。
+（`anova(lm(sales ~ 1, data = cafe_ana), m_lin)` でも同じ値が出る）
+:::
+:::
+::: {.column width="50%"}
+::: {.code-output}
+**R²の注意点**
+
+- 説明変数を**増やせば R² は必ず上がる**（無関係な変数でも）
+- だから重回帰では**調整済みR²**（`adj.r.squared`）を見る
+- R² が低くても、**係数が有意なら「関係は実在する」**と判断できる
+:::
+
+::: {.code-output style="margin-top: 0.5em;"}
+**11_regress.qmd よくある誤答 #3**：
+「R²=0.3〜0.4台は低くて失敗」→ 店舗横断データ（cross-section）では普通。
+**目的（予測か因果か）で評価軸が違う**。
+:::
+:::
+:::
+
+::: {.notes}
+11_regress.qmd 問3(d)。単回帰の R²=0.26 は「他74%は他要因」という重回帰への動機づけとして使う。
+:::
+
+# STEP 2：対数変換と弾力性
+
+## なぜ「対数（log）」をとるのか {.smaller}
+
+::: {.columns}
+::: {.column width="50%"}
+::: {.code-output}
+**理由1：右に歪んだ分布を直す**
+
+売上は最大値が中央値の約8倍あり、
+生（なま）のままだと**一部の極端に大きい値に引きずられる**。
+対数（log）をとると分布が左右対称に近づき、回帰直線が
+「代表店舗」によりよく沿うようになる。
+:::
+
+::: {.code-output style="margin-top: 0.5em;"}
+**理由2：「単位」から「%」の言葉に変わる**
+
+同じ**+1万円**の広告増でも、
+
+- 広告費10万円の店では **+10%**
+- 広告費100万円の店では **+1%** と意味がまったく違う
+
+Rの `log()` は**自然対数（$\ln$）**なので、
+log の差がそのまま「**%変化**」の近似になる。
+:::
+:::
+::: {.column width="50%"}
+```{=html}
+<svg viewBox="0 0 620 325" style="width:100%;max-height:360px;height:auto;" role="img" aria-label="対数変換のイメージ">
+  <text x="165" y="26" font-size="18" font-weight="bold" fill="#8556c7" text-anchor="middle">変換前：曲がった関係</text>
+  <line x1="50" y1="45" x2="50" y2="140" stroke="#444" stroke-width="2"/>
+  <line x1="50" y1="140" x2="285" y2="140" stroke="#444" stroke-width="2"/>
+  <path d="M60,136 Q125,132 175,118 Q225,98 275,52" fill="none" stroke="#879dde" stroke-width="4"/>
+  <text x="168" y="164" font-size="14" fill="#666" text-anchor="middle">X（広告費）</text>
+  <text x="26" y="95" font-size="14" fill="#666" text-anchor="middle" transform="rotate(-90 26 95)">Y（売上）</text>
+
+  <text x="480" y="26" font-size="18" font-weight="bold" fill="#e3439e" text-anchor="middle">変換後：ほぼ一直線</text>
+  <line x1="365" y1="45" x2="365" y2="140" stroke="#444" stroke-width="2"/>
+  <line x1="365" y1="140" x2="600" y2="140" stroke="#444" stroke-width="2"/>
+  <line x1="375" y1="132" x2="590" y2="56" stroke="#e3439e" stroke-width="4"/>
+  <text x="482" y="164" font-size="14" fill="#666" text-anchor="middle">log(X)</text>
+  <text x="341" y="95" font-size="14" fill="#666" text-anchor="middle" transform="rotate(-90 341 95)">log(Y)</text>
+
+  <rect x="40" y="190" width="560" height="120" rx="12" fill="#f2f6ff" stroke="#879dde" stroke-width="2"/>
+  <text x="320" y="222" font-size="17" font-weight="bold" fill="#4a6fd4" text-anchor="middle">log(x₂) − log(x₁) ≈ (x₂ − x₁) / x₁ ＝ %変化</text>
+  <text x="320" y="254" font-size="15" fill="#333" text-anchor="middle">「Xが1%上がると Yは何%上がるか」を係数で直接読める</text>
+  <text x="320" y="284" font-size="14" fill="#666" text-anchor="middle">→ これが「弾力性」（次ページ）</text>
+</svg>
+```
+:::
+:::
+
+::: {.notes}
+Day6-7（Presemi_2026_6_7_interactive.qmd）で対数・弾力性は一度扱っているので参照可。
+logの近似：Δlog ≈ Δx/x は10%以内の変化でよく当てはまる（11_regress.qmd 補足）。
+Rの log() は底 e の自然対数 ln であることを確認する。
+:::
+
+## 弾力性：log-log 単回帰 {.smaller}
+
+```{r}
+#| eval: false
+m_log <- lm(l_sales ~ l_ad, data = cafe_ana)
+tidy(m_log)
+```
+
+```{r}
+#| echo: false
+tidy(m_log) |>
+    mutate(
+        estimate  = round(estimate, 3),
+        std.error = round(std.error, 3),
+        statistic = round(statistic, 2),
+        p.value   = ifelse(p.value < 0.001, "<0.001", sprintf("%.3f", p.value))
+    ) |>
+    print()
+```
+
+::: {.code-output}
+**読み方**：`l_ad` の係数 = **`r f3(coef(m_log)[2])`**
+
+- 「広告費が **1%多い**店舗は、売上も平均 **`r f2(coef(m_log)[2])`%多い**」
+- 「広告費が **10%多い**店舗は、売上も平均 **約 `r f2(coef(m_log)[2] * 10)`%多い**」
+
+X・Y ともに log のときは、係数はそのまま **% ÷ %（弾力性）**。
+**単位（千円・万円）が消えて**、比率の言葉で直感的に語れるのが利点。
+:::
+
+::: {.notes}
+11_regress.qmd 問3(b) に対応。
+弾力性 0.51 は「広告を10%増減させると売上が約5%増減する」という目安。
+Q3 の経営判断（STEP 4）では、これを重回帰で統制した値に更新して使う。
+:::
+
+## 係数の解釈テンプレート {.smaller}
+
+```{r}
+#| echo: false
+# 4形式の係数解釈をまとめる表
+b_l <- coef(m_log)[["l_ad"]]
+```
+
+| 形式（Y–X） | 例 | 係数 $b$ の読み方 |
+|---|---|---|
+| **lin–lin** | `sales ~ ad_spend` | Xが**1単位**上がると Yは **$b$ 単位** 変化（`r f2(coef(m_lin)[2])` 万円／千円） |
+| **log–lin** | `l_sales ~ ad_spend` | Xが**1単位**上がると Yは **約 $100 \times b$%** 変化（厳密には $e^b - 1$） |
+| **lin–log** | `sales ~ l_ad` | Xが**1%変化**すると Yは **約 $b / 100$ 単位** 変化 |
+| **log–log** | `l_sales ~ l_ad` | Xが**1%変化**すると Yは **$b$% 変化**（**弾力性**） |
+
+::: {.code-output}
+**迷ったら**：Y と X の**どちらが log になっているか**（左がY・右がX）だけを見ればよい。
+
+- **Y** が log なら「**%変わる**」、**X** が log なら「**%変わると**」、両方 log なら「**% ÷ % = 弾力性**」
+- ※ `%` 近似は変化が小さいとき（目安10%以内）に有効。ダミー変数など大きな変化は厳密式 `exp(b) - 1` を使う
+:::
+
+::: {.code-output style="margin-top: 0.45em;"}
+**ここまでの暫定値**：統制なしの広告の売上弾力性は **`r f3(b_l)`**（広告10%増 → 売上約 **`r f2(b_l * 10)`%** 増）。
+ただしこれは**まだ「純粋な広告の効果」ではない**。次の重回帰で正体を確かめます。
+:::
+
+::: {.notes}
+11_regress.qmd 問3(c)・4形式の対応表。
+log-lin / lin-log の近似式（100×b）は b が小さいときのみ。厳密には exp(b)−1。
+「Q2 に答えよう」はまだ未統制の数値であることを強調し、重回帰での修正を待つ構成にする。
+:::
+
+# STEP 3：重回帰分析
+
+## 単回帰の答えは「だいたい合っている」が、正確ではない {.smaller}
+
+::: {.code-output}
+単回帰 `l_sales ~ l_ad` の答え：**広告1%↑ → 売上 `r f2(coef(m_log)[2])`%↑**（lin-lin では 1千円↑ → `r f2(coef(m_lin)[2])` 万円↑）
+
+しかしこれは「**広告費が多い店は、立地や新しさなどの面でも売れる条件を備えている**」可能性を含んでいます。
+:::
+
+```{r}
+#| echo: false
+# 広告費（X）と売上（Y）の両方に相関する他要因を確認
+vars_show <- c("l_pop", "open_years", "l_seats", "l_price", "delivery_ratio")
+labels <- c(
+    l_pop          = "人口密度(log)",
+    open_years     = "開店年数",
+    l_seats        = "座席数(log)",
+    l_price        = "単価(log)",
+    delivery_ratio = "デリバリー比率"
+)
+cor_mat <- cafe_ana |>
+    select(all_of(vars_show), l_ad, l_sales) |>
+    cor(use = "complete.obs")
+
+tibble(
+    他要因 = unname(labels[vars_show]),
+    `広告費(log)との相関` = sprintf("%+.2f", cor_mat[vars_show, "l_ad"]),
+    `売上(log)との相関`   = sprintf("%+.2f", cor_mat[vars_show, "l_sales"]),
+    特徴 = c(
+        "人口が多い店ほど広告も多く、売上も高い",
+        "新しい店（年数が浅い）ほど広告も多く、売上も高い",
+        "大型店ほど広告費を多く出している",
+        "高単価な店ほど売上はやや低い傾向",
+        "デリバリー比率が高い店ほど売上が高い"
+    )
+) |>
+    knitr::kable(align = c("l", "r", "r", "l"))
+```
+
+::: {.code-output}
+**人口密度**や**開店年数**のように **広告費（X）と売上（Y）の両方と相関する要因** を入れずに単回帰すると、
+他要因の効果まで広告費の係数に紛れ込んでしまいます（**省略変数バイアス**）。
+:::
+
+::: {.notes}
+11_regress.qmd の交絡・省略変数バイアスの説明に対応。
+実データでは l_pop（両方と正）や open_years（両方と負＝新店ほど広告も多く売上も高い）が交絡しており、
+単回帰の係数（0.506）は「広告＋他要因の効果」の混合になる。
+さらに DGP 上は観測できない店舗魅力 u も広告と売上の両方に効いているため、重回帰でもなお過大推定が残る（実践演習 問12 の伏線）。
+:::
+
+## なぜ重回帰が必要か：交絡・省略変数バイアス {.smaller}
+
+```{=html}
+<svg viewBox="0 0 1150 245" style="width:100%;max-height:310px;height:auto;" role="img" aria-label="交絡の図：広告費と売上の両方に他要因が影響する">
+  <defs>
+    <marker id="ar2" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 Z" fill="#e3439e"/></marker>
+    <marker id="ar3" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 Z" fill="#8556c7"/></marker>
+  </defs>
+
+  <!-- 上部：交絡要因 -->
+  <rect x="405" y="15" width="340" height="72" rx="14" fill="#f5f0fb" stroke="#8556c7" stroke-width="3"/>
+  <text x="575" y="47" text-anchor="middle" font-size="19" font-weight="bold" fill="#8556c7">立地・規模・店齢などの他要因</text>
+  <text x="575" y="73" text-anchor="middle" font-size="14" fill="#555">人口密度・開店年数・価格・座席数…（観測可能）</text>
+
+  <!-- 左：広告費 -->
+  <rect x="60" y="145" width="240" height="80" rx="14" fill="#eef1fa" stroke="#879dde" stroke-width="3"/>
+  <text x="180" y="180" text-anchor="middle" font-size="20" font-weight="bold" fill="#4a6fd4">広告費（X）</text>
+  <text x="180" y="207" text-anchor="middle" font-size="15" fill="#666">ad_spend</text>
+
+  <!-- 右：売上 -->
+  <rect x="850" y="145" width="240" height="80" rx="14" fill="#fbe3f1" stroke="#e3439e" stroke-width="3"/>
+  <text x="970" y="180" text-anchor="middle" font-size="20" font-weight="bold" fill="#e3439e">売上（Y）</text>
+  <text x="970" y="207" text-anchor="middle" font-size="15" fill="#666">sales</text>
+
+  <!-- 交絡の矢印（上から左・上から右） -->
+  <line x1="440" y1="87" x2="245" y2="142" stroke="#8556c7" stroke-width="3" stroke-dasharray="8,5" marker-end="url(#ar3)"/>
+  <line x1="710" y1="87" x2="905" y2="142" stroke="#8556c7" stroke-width="3" stroke-dasharray="8,5" marker-end="url(#ar3)"/>
+  <text x="305" y="106" text-anchor="middle" font-size="14" fill="#666">① Xと相関</text>
+  <text x="845" y="106" text-anchor="middle" font-size="14" fill="#666">② Yにも影響</text>
+
+  <!-- 直接の矢印 -->
+  <line x1="302" y1="185" x2="842" y2="185" stroke="#e3439e" stroke-width="4" marker-end="url(#ar2)"/>
+  <text x="575" y="170" text-anchor="middle" font-size="17" font-weight="bold" fill="#e3439e">単回帰はこの矢印に「①×②の裏道」が混ざる</text>
+</svg>
+```
+
+::: {.code-output}
+<span class="markp">**重回帰分析**</span>は、**複数の説明変数を同時に**モデルに入れて、
+「**他の条件が同じなら**」の各変数の効果を分けて読み取る方法です。
+
+- **省略変数バイアスが起きる2条件**：モデルから抜けた変数が **① X と相関し**、かつ **② Y にも影響する**とき
+- 観測できる交絡（立地・価格・店齢など）は**統制変数としてモデルに入れる**ことで取り除ける
+- ※ データにない「観測できない魅力」は重回帰でも残る（→ 実践演習の**操作変数法 IV** へ）
+:::
+
+::: {.notes}
+「他条件が同じなら」が重回帰の核心。偏回帰係数（partial regression coefficient）という。
+観測できない交絡（店長の力量・立地固有の魅力など）は重回帰でも消えない——その場合は
+11_regress.qmd のIV・固定効果の出番（最後の「次の一歩」で言及）。
+:::
+
+## 重回帰モデルの式 {.smaller}
+
+$$\log(\text{sales}) = \beta_0 + \beta_1 \log(\text{ad}) + \beta_2 \log(\text{price}) + \cdots + \beta_7 \text{delivery} + \gamma_{\text{city}} + u$$
+
+::: {.code-output}
+- **`β₁`（偏回帰係数）**：価格・人口・競合・座席・店齢・デリバリー・都市タイプが
+  **すべて同じでも**、広告費だけが1%違うと売上は何%違うか？
+- **`γ_city`**：都市タイプの差（都心を基準に、駅周辺・郊外・住宅街のそれぞれ）
+- **`u`**：モデルに入っていないすべての要因（誤差項）
+
+**「同時に」がミソ**：他変数を固定して1変数ずつ動かす「思考実験」を、
+実験（RCT）なしでデータから近似している。
+:::
+
+::: {.notes}
+数式は出してもよいが、学生には「他条件が同じならの係数」という言葉で十分。
+γ_city は後でダミー変数の章で詳しく扱う。
+:::
+
+## Rで重回帰：`lm()` に変数を並べる {.smaller}
+
+```{r}
+#| eval: false
+m_base <- lm(
+    l_sales ~ l_ad + l_price + l_pop + l_comp + l_seats +
+        open_years + delivery_ratio + city_type,
+    data = cafe_ana
+)
+tidy(m_base, conf.int = TRUE)
+```
+
+::: {.columns}
+::: {.column width="60%"}
+::: {.code-output}
+**重回帰の書き方**：`~` の右に変数を **`+` で並べる**だけ。
+
+- `l_sales ~ l_ad + l_price + ...`
+- R が**すべての変数を同時に**使った最小二乗法（OLS）で推定してくれる
+- `conf.int = TRUE` で**95%信頼区間**も表に出る（broom の `tidy()`）
+
+**factor 変数はそのまま書ける**：STEP 0 で `levels` を設定した `city_type` は、
+R が自動でダミー変数（都心＝基準）にして推定する。
+:::
+:::
+::: {.column width="40%"}
+::: {.code-output}
+**数式記号をR式にするコツ**
+
+| 数式 | Rの書き方 |
+|---|---|
+| $\beta_1 x_1 + \beta_2 x_2$ | `x1 + x2` |
+| 二乗 $x^2$ | `I(x^2)` |
+| 交互作用 $x_1 \times x_2$ | `x1 * x2`（実践演習 問6） |
+| カテゴリごとの切片 | `factor` をそのまま |
+:::
+
+::: {.code-output style="margin-top: 0.5em;"}
+`I()` は「**式の中での計算**」を意味する。
+`lm(y ~ x + I(x^2))` と書くと二次項入り回帰になる
+（11_regress.qmd 問5）。
+:::
+:::
+:::
+
+::: {.notes}
+11_regress.qmd 問3(a)・重回帰の構文。
+「factor はそのまま書ける」は重要。都心を基準に3つのダミーが自動生成される。
+:::
+
+## 重回帰の出力：`tidy()` で表にする {.smaller}
+
+```{r}
+#| echo: false
+mb |>
+    mutate(
+        across(c(estimate, std.error, statistic, conf.low, conf.high), \(x) sprintf("%.3f", x)),
+        p.value = ifelse(p.value < 0.001, "<.001", sprintf("%.3f", p.value)),
+        term = recode(term,
+            `(Intercept)` = "切片",
+            l_ad = "広告費(log)", l_price = "単価(log)", l_pop = "人口密度(log)",
+            l_comp = "競合数(log)", l_seats = "座席数(log)",
+            open_years = "開店年数", delivery_ratio = "デリバリー比率",
+            `city_type駅周辺` = "都市:駅周辺", `city_type郊外` = "都市:郊外",
+            `city_type住宅街` = "都市:住宅街")
+    ) |>
+    rename(項 = term, 係数 = estimate, 標準誤差 = std.error,
+           t値 = statistic, p値 = p.value,
+           `95%下限` = conf.low, `95%上限` = conf.high) |>
+    knitr::kable(align = c("l", "r", "r", "r", "r", "r", "r"))
+```
+
+::: {.code-output}
+単回帰のときと同じ見方：**係数・標準誤差・t値・p値**。
+さらに **95%信頼区間（95%下限〜95%上限）**：**区間に 0 を含まない → 5%水準で有意**（p < 0.05 と同じ意味）。
+:::
+
+::: {.notes}
+11_regress.qmd 問3(b)・重回帰の出力。
+mb は setup チャンクで conf.int=TRUE 付きで tidy() 済み。
+city_type の行は R が自動生成したダミー（city_type駅周辺 など）。基準は都心。
+全11行を省略せず表示するため knitr::kable() を使用。
+:::
+
+## 解釈①：広告の「純粋な」弾力性 {.smaller}
+
+```{r}
+#| echo: false
+#| fig-height: 3.7
+#| fig-width: 9.2
+#| fig-align: center
+mb |>
+    filter(term %in% c("l_ad", "l_price", "l_pop", "l_seats", "l_comp")) |>
+    mutate(name = recode(term, l_ad = "広告費", l_price = "平均単価",
+                         l_pop = "人口密度", l_seats = "座席数", l_comp = "競合店数"),
+           name = fct_reorder(name, estimate)) |>
+    ggplot(aes(x = name, y = estimate, colour = estimate > 0)) +
+    geom_hline(yintercept = 0, linewidth = .6, linetype = "dashed", colour = "#555") +
+    geom_errorbar(aes(ymin = conf.low, ymax = conf.high), width = .22, linewidth = .85) +
+    geom_point(size = 3.8) +
+    geom_text(aes(label = sprintf("%+.2f", estimate)), nudge_x = .30, size = 4.2, fontface = "bold") +
+    coord_flip() +
+    scale_x_discrete(expand = expansion(add = c(0.5, 0.7))) +
+    scale_colour_manual(values = c("TRUE" = "#e3439e", "FALSE" = "#4a6fd4"), guide = "none") +
+    labs(
+        title = "他条件が同じときの係数（95%信頼区間）",
+        subtitle = "log-log の係数 = 弾力性（% ÷ %）／ 破線（0）をまたがない項目が統計的に有意",
+        x = NULL, y = "係数（log売上への影響）"
+    )
+```
+
+::: {.code-output}
+**`r f3(b_ad)`**：価格・人口・競合・座席・店齢・デリバリー・都市が**すべて同じ**でも、
+広告費だけ **1%多い**店は売上も平均 **`r f2(b_ad)`%多い**（10%多いと約 **`r f2(b_ad * 10)`%多い**）。
+
+**単回帰（`r f3(coef(m_log)[2])`）より小さくなった**のがポイント。
+もとの数字に混ざっていた「人口密度や新店効果など」が、**統制によって取り除かれた（分離された）**ためです。
+:::
+
+::: {.notes}
+11_regress.qmd 問3(b) の核心。
+「統制すると係数が小さくなる」は失敗ではなく、より正確な推定になった証拠。
+単回帰の弾力性 0.506 → 重回帰 0.471 に減少（交絡要因の効果が分離された）。
+:::
+
+## 解釈②：価格・人口密度・店齢・デリバリー {.smaller}
+
+| 変数（形式） | 係数 | 95%CI | 読み方 |
+|---|---|---|---|
+| `l_price`（単価・log–log） | **`r f3(b_price)`** | [`r f2(mb |> filter(term=="l_price") |> pull(conf.low))`, `r f2(mb |> filter(term=="l_price") |> pull(conf.high))`] | 単価1%↑ → 売上 **`r f2(abs(b_price))`%↓**（**需要の法則どおり負**） |
+| `l_pop`（人口密度・log–log） | **`r f3(b_pop)`** | [`r f2(mb |> filter(term=="l_pop") |> pull(conf.low))`, `r f2(mb |> filter(term=="l_pop") |> pull(conf.high))`] | 人口密度1%↑ → 売上 **`r f2(b_pop)`%↑** |
+| `open_years`（店齢・log–lin） | **`r f3(mb |> filter(term=="open_years") |> pull(estimate))`** | [`r f3(mb |> filter(term=="open_years") |> pull(conf.low))`, `r f3(mb |> filter(term=="open_years") |> pull(conf.high))`] | 開店から1年増 → 売上約 **`r f1(abs(mb |> filter(term=="open_years") |> pull(estimate)) * 100)`%↓**（問5で二乗項検証） |
+| `delivery_ratio`（比率・log–lin） | **`r f3(b_deliv)`** | [`r f2(mb |> filter(term=="delivery_ratio") |> pull(conf.low))`, `r f2(mb |> filter(term=="delivery_ratio") |> pull(conf.high))`] | 比率0.1（+10%pt）↑ → 売上約 **`r f1(b_deliv * 10)`%↑** |
+| `l_comp`（競合・log–log） | `r f3(mb |> filter(term=="l_comp") |> pull(estimate))` | [`r f2(mb |> filter(term=="l_comp") |> pull(conf.low))`, `r f2(mb |> filter(term=="l_comp") |> pull(conf.high))`] | p=`r sprintf("%.3f", mb |> filter(term=="l_comp") |> pull(p.value))` → **有意でない** |
+
+::: {.code-output}
+- **価格の係数が負**：値上げは売上を減らす（需要曲線と整合）→ **モデルの妥当性チェック（sanity check）成功**
+- **競合は有意でない**：「競合が多いと売上減」は**このデータでは確認できない**
+- **有意でないこと ≠ 効果ゼロの証明**：信頼区間が 0 を含んでいるだけ（過信しない）
+:::
+
+::: {.notes}
+11_regress.qmd 問3(c)・よくある誤答 #2（不有意≠効果ゼロ）に対応。
+delivery_ratio は比率（0-1）なので 0.1 ごとに b_deliv×0.1 logポイント ≒ b_deliv×10 %（log-lin解釈）。
+open_years も log-lin なので 1年増で 100×b % 変化。実践演習の問5では I(open_years^2) を加えて非線形を確認する。
+:::
+
+## ダミー変数：都市タイプの差 {.smaller}
+
+```{r}
+#| echo: false
+#| fig-height: 3.4
+#| fig-width: 9.2
+#| fig-align: center
+mb |>
+    filter(grepl("city_type", term)) |>
+    mutate(
+        name = recode(term, city_type駅周辺 = "駅周辺", city_type郊外 = "郊外", city_type住宅街 = "住宅街"),
+        name = fct_reorder(name, estimate),
+        pct = (exp(estimate) - 1) * 100,
+        low = (exp(conf.low) - 1) * 100,
+        high = (exp(conf.high) - 1) * 100
+    ) |>
+    ggplot(aes(x = name, y = pct, fill = estimate > 0)) +
+    geom_hline(yintercept = 0, linewidth = .6, linetype = "dashed", colour = "#555") +
+    geom_errorbar(aes(ymin = low, ymax = high), width = .22, linewidth = .8, colour = "#333") +
+    geom_point(shape = 21, size = 4, stroke = .7, colour = "#222") +
+    geom_text(aes(label = sprintf("%+.1f%%", pct)), nudge_x = .30, size = 4.2, fontface = "bold") +
+    coord_flip() +
+    scale_x_discrete(expand = expansion(add = c(0.5, 0.7))) +
+    scale_fill_manual(values = c("TRUE" = "#e3439e", "FALSE" = "#4a6fd4"), guide = "none") +
+    labs(
+        title = "都市タイプの売上差（都心基準, exp(b) − 1 で%換算・95%信頼区間）",
+        subtitle = "3タイプとも95%信頼区間が 0 をまたいでいる → 統計的に有意な差は確認できない",
+        x = NULL, y = "都心との売上差（%）"
+    )
+```
+
+::: {.code-output}
+**ダミー変数の読み方**：係数は「**基準カテゴリ（都心）との差**」（log-y なので **`exp(b) − 1`** で厳密に%変換）。
+
+- 駅周辺 = `r f3(b_all[["city_type駅周辺"]])`（都心比 **`r sprintf("%+.1f%%", city_pct[["city_type駅周辺"]])`**）／ 郊外 = `r f3(b_all[["city_type郊外"]])`（**`r sprintf("%+.1f%%", city_pct[["city_type郊外"]])`**）／ 住宅街 = `r f3(b_all[["city_type住宅街"]])`（**`r sprintf("%+.1f%%", city_pct[["city_type住宅街"]])`**）
+- **重要な読み取り**：いずれも **95%CI が 0 を含む（p > 0.29）**ため、人口密度や単価を統制した後は「都市タイプ固有の明確な差」とは言えない
+- **なぜ「都心」が表に出ない？**：4カテゴリ全部を入れると切片と重複して計算不能になる（**ダミーの罠**）ため、基準1つを抜く
+:::
+
+::: {.notes}
+11_regress.qmd 問4（ダミー変数の読み方）に対応。
+基準カテゴリ（reference level）は factor の最初のレベル＝都心。
+点推定だけ見ると郊外が +18.5% に見えるが、95%信頼区間が [-13.7%, +62.6%] と広く 0 をまたぐため、統計的に有意な差とは言えない点を強調する。
+:::
+
+## モデル全体の当てはまり：R²・調整済みR²・F検定 {.smaller}
+
+```{r}
+#| echo: false
+g_log  <- glance(m_log)
+g_base <- glance(m_base)
+tibble(
+    モデル = c("単回帰（m_log：広告費のみ）", "重回帰（m_base：8要因・10項）"),
+    目的変数 = c("log(売上)", "log(売上)"),
+    n = c(g_log$nobs, g_base$nobs),
+    `R²` = sprintf("%.3f", c(g_log$r.squared, g_base$r.squared)),
+    `調整済みR²` = sprintf("%.3f", c(g_log$adj.r.squared, g_base$adj.r.squared)),
+    `F値` = sprintf("%.1f", c(g_log$statistic, g_base$statistic)),
+    `p値` = ifelse(c(g_log$p.value, g_base$p.value) < 0.001, "<.001", sprintf("%.3f", c(g_log$p.value, g_base$p.value)))
+) |>
+    knitr::kable(align = c("l", "c", "r", "r", "r", "r", "r"))
+```
+
+::: {.code-output}
+同じ目的変数 `l_sales`・同じデータ（`n = 280`）で比較します：
+
+- **R²**：**`r f3(g_log$r.squared)` → `r f3(g_base$r.squared)`** に上昇 ／ **調整済みR²**：**`r f3(g_log$adj.r.squared)` → `r f3(g_base$adj.r.squared)`** に上昇
+- **F検定**（`anova(lm(l_sales ~ 1, data = cafe_ana), m_base)`）：F = **`r f1(F_val)`**、p **`r ifelse(p_F < .001, "< .001", f3(p_F))`** → **モデル全体が有意**
+- **比較の大原則**：① 調整済みR²は変数を増やすペナルティ込みなので重回帰の比較に使う　② **目的変数（Y）の変換が違うモデル同士（`sales` vs `log(sales)`）の R² は直接比較できない**
+:::
+
+::: {.notes}
+11_regress.qmd 問3(d)・F検定。
+単回帰 m_lin（Y = sales）ではなく、同じ Y = l_sales を持つ m_log と m_base を比較する点が統計的に重要。
+:::
+
+# STEP 4：係数を「経営判断」に翻訳する
+
+## Q3：広告費を10%削減したら？──損益試算 {.smaller}
+
+::: {.columns}
+::: {.column width="60%"}
+::: {.code-output}
+**平均店舗**：広告費 **`r fmt_n(round(mean_ad))` 千円/月**、売上 **`r f1(mean_sales)` 万円/月**、粗利率 **60%**（仮定）
+
+**STEP 1**：重回帰の弾力性 $\beta_1 =$ **`r f3(elast)`**（95%CI [`r f2(elast_low)`, `r f2(elast_high)`]）
+→ 広告費が 10%減 → 売上は **`r f2(elast * 10)`%減**
+
+**STEP 2**：売上への影響
+`r f1(mean_sales)` 万円 × **`r f2(elast * 10)`%（`r sprintf("%.4f", elast * 0.10)`）** ≒ **売上 −`r f1(abs(sales_chg))` 万円/月**
+
+**STEP 3**：粗利への影響
+粗利減 = **`r f1(abs(sales_chg))` × 0.60 ≒ −`r f1(abs(profit_chg))` 万円/月**
+
+**STEP 4**：純影響（広告費は千円単位なので **÷10 で万円に換算**）
+広告費削減額 **`r paste0("+", f1(ad_save))` 万円** − 粗利減 **`r f1(abs(profit_chg))` 万円**
+= **`r sprintf("%+.1f", net_chg)` 万円/月**
+:::
+:::
+::: {.column width="40%"}
+```{r}
+#| eval: false
+# 平均店舗での試算
+sales_loss  <- mean_sales * b_ad * 0.10  # 売上減(万円)
+profit_loss <- sales_loss * 0.60         # 粗利減(万円)
+ad_saved    <- mean_ad * 0.10 / 10       # 削減費(千円→万円)
+net         <- ad_saved - profit_loss    # 純影響(万円)
+```
+
+::: {.code-output style="margin-top: 0.5em;"}
+**結論：一律10%削減は非推奨**
+
+- 1店舗あたり **月約 `r f1(abs(net_chg))` 万円の純損失**（300店舗なら **月約 `r fmt_n(round(abs(net_chg) * 300))` 万円**規模）
+- **感度チェック**：95%CIの下限（`r f3(elast_low)`）で試算しても純影響 **`r sprintf("%+.1f", net_low)` 万円/月** となり、結論は揺るがない
+:::
+:::
+:::
+
+::: {.notes}
+11_regress.qmd 問15（レポート課題）の解答の骨格。
+粗利率60%は仮定（学生には「仮定を明示せよ」と指導）。
+単位に注意：ad_spendは千円、salesは万円。ad_savedは千円→万円変換で/10。
+点推定だけでなく95%CIの下限でも損失になること（感度チェック）を添えると説得力が大きく上がる。
+平均店舗での試算だが、店舗間の heterogeneity（新店 vs 老店）があるため「全店一律10%削減」は更なる誤りという留保も。
+:::
+
+## 経営者への報告文（テンプレート） {.smaller}
+
+::: {.code-output style="font-size: 1.0em; line-height: 1.85;"}
+**広告出稿費の10%削減に関する売上影響**について、
+全国 `r n_ana` 店舗のデータ（調整済みR² = `r f3(gl$adj.r.squared)`）で重回帰分析を実施しました。
+
+**結論**：他の条件（価格・立地・競合・店齢・都市タイプなど）が同じでも、
+広告費が多い店舗は売上も多い（**弾力性 `r f3(elast)`**、95%CI [`r f2(elast_low)`, `r f2(elast_high)`]：広告1%増で売上 `r f2(elast)`%増）。
+10%削減した場合、平均店舗で **売上約 `r f1(abs(sales_chg))` 万円減、
+粗利（60%仮定）約 `r f1(abs(profit_chg))` 万円減** に対し、
+削減できる広告費は **約 `r f1(ad_save)` 万円** にとどまるため、
+**純影響は `r sprintf("%+.1f", net_chg)` 万円/月・店舗**（300店舗合計で月約 `r fmt_n(round(abs(net_chg) * 300))` 万円の損失）と試算されます。
+よって **10%一律削減は非推奨** と判断します。
+
+**留保**：(1) 本分析は観測データに基づく**相関的な関係**であり、観測できない「店舗の魅力」による**過大推定（内生性）**の可能性があるため、因果の同定には実験（RCT）や操作変数法（IV）が必要。
+(2) 広告効果は新店・老店など店舗類型により異なる可能性がある。
+(3) 粗利率60%は仮定であり、実数での再計算が必要。
+:::
+
+::: {.notes}
+11_regress.qmd 問15 の「報告文」テンプレート。
+「信頼区間・n・調整済みR²の併記」「相関的な関係（内生性の留保）」「仮定の明示」はレポート加点項目。
+:::
+
+# まとめと次の一歩
+
+## よくある誤答と訂正（抜粋） {.smaller}
+
+| # | よくある誤答 | 訂正 |
+|---|----------|----------|
+| 1 | 「相関 r=0.5 は広告が売上を生み出している証拠」 | 相関は**一緒に動く**だけ。交絡・逆因果の可能性 |
+| 2 | 「重回帰の係数は単回帰より小さい＝広告の効果が削られた」 | いいえ。むしろ**交絡が取り除かれたより正確な推定** |
+| 3 | 「R²=0.36 は低くて失敗」 | 目的で評価軸が違う。**因果推論ならR²よりバイアスの少なさ** |
+| 4 | 「p=0.06 は効果がほぼゼロ」 | 不有意 ≠ 効果ゼロ。**95%信頼区間の幅**を見る |
+| 5 | 「都市ダミーの係数は売上そのものの差」 | log-y のダミーは **`exp(b) − 1` で基準（都心）との%差** |
+| 6 | 「10%削減で売上10%減」 | 弾力性は**1%あたり**の反応。10%なら **10 × 弾力性** |
+| 7 | 「n=280 と n=300、あるいは生売上とlog売上でR²を比較」 | **サンプルや目的変数Yの変換が違うR²は比較不可** |
+| 8 | 「外れ値だから即時削除」 | 削除は**根拠と透明性**が必要（含める/除く両報告・問9） |
+
+::: {.notes}
+11_regress.qmd「よくある誤答と訂正」から、この資料の範囲（基礎〜重回帰）にあるものを抜粋。
+#8 は 11_regress.qmd 問9（外れ値と影響点：7番店の広告費桁誤り）に対応。
+:::
+
+## まとめ：回帰分析の型 {.smaller}
+
+```{=html}
+<svg viewBox="0 0 1320 145" style="width:100%;max-height:200px;height:auto;" role="img" aria-label="回帰分析の型">
+  <defs><marker id="ar4" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#888"/></marker></defs>
+  <rect x="10" y="22" width="245" height="98" rx="14" fill="#eef1fa" stroke="#879dde" stroke-width="3"/>
+  <text x="132" y="60" text-anchor="middle" font-size="19" font-weight="bold" fill="#4a6fd4">① 関係を見る</text>
+  <text x="132" y="90" text-anchor="middle" font-size="15" fill="#333">散布図・相関（r）</text>
+
+  <rect x="295" y="22" width="245" height="98" rx="14" fill="#f5f0fb" stroke="#8556c7" stroke-width="3"/>
+  <text x="417" y="60" text-anchor="middle" font-size="19" font-weight="bold" fill="#8556c7">② 単回帰</text>
+  <text x="417" y="90" text-anchor="middle" font-size="15" fill="#333">lm(y ~ x)・係数b・R²</text>
+
+  <rect x="580" y="22" width="245" height="98" rx="14" fill="#f5f0fb" stroke="#8556c7" stroke-width="3"/>
+  <text x="702" y="60" text-anchor="middle" font-size="19" font-weight="bold" fill="#8556c7">③ log と弾力性</text>
+  <text x="702" y="90" text-anchor="middle" font-size="15" fill="#333">% ÷ % で語る</text>
+
+  <rect x="865" y="22" width="245" height="98" rx="14" fill="#fbe3f1" stroke="#e3439e" stroke-width="3"/>
+  <text x="987" y="60" text-anchor="middle" font-size="19" font-weight="bold" fill="#e3439e">④ 重回帰</text>
+  <text x="987" y="90" text-anchor="middle" font-size="15" fill="#333">他条件が同じなら・ダミー</text>
+
+  <rect x="1150" y="22" width="160" height="98" rx="14" fill="#fdeef6" stroke="#e3439e" stroke-width="3"/>
+  <text x="1230" y="60" text-anchor="middle" font-size="19" font-weight="bold" fill="#e3439e">⑤ 意思決定</text>
+  <text x="1230" y="90" text-anchor="middle" font-size="14" fill="#333">金額換算と留保</text>
+
+  <line x1="257" y1="71" x2="288" y2="71" stroke="#888" stroke-width="3" marker-end="url(#ar4)"/>
+  <line x1="542" y1="71" x2="573" y2="71" stroke="#888" stroke-width="3" marker-end="url(#ar4)"/>
+  <line x1="827" y1="71" x2="858" y2="71" stroke="#888" stroke-width="3" marker-end="url(#ar4)"/>
+  <line x1="1112" y1="71" x2="1143" y2="71" stroke="#888" stroke-width="3" marker-end="url(#ar4)"/>
+</svg>
+```
+
+::: {.code-output}
+1. **散布図・相関**：関係の存在と強さを見る（ただし因果ではない）
+2. **単回帰 `lm()`**：最小二乗法で傾き（係数）とp値を推定
+3. **log-log**：係数 ＝ **弾力性**。「%で語る」経済・経営の標準言語
+4. **重回帰**：「**他の条件が同じなら**」の純粋な効果（**偏回帰係数**）。ダミーでカテゴリ統制
+5. **経営判断**：係数を**金額換算**し、信頼区間と仮定・留保を明示して報告
+:::
+
+::: {.notes}
+まとめは「型」として5ステップで振り返る。各ステップは資料内の該当章へ振り返らせる。
+:::
+
+## 次の一歩：`Presemi_2026_11_regress.qmd` へ {.smaller}
+
+::: {.columns}
+::: {.column width="60%"}
+::: {.code-output}
+**この資料で習得済み**
+
+- 相関・単回帰（OLS）・log-log と弾力性
+- 重回帰・偏回帰係数・ダミー変数
+- R²・調整済みR²・F検定
+- 経営判断への翻訳（Q1〜Q3 の骨格）
+:::
+
+::: {.code-output style="margin-top: 0.6em;"}
+**実践演習（`11_regress.qmd`）で学ぶこと**
+
+- **非線形**（店齢の二次項）と**交互作用**（新店 vs 老店）
+- 重回帰の**診断**（多重共線性 VIF・不均一分散・外れ値と影響点）
+- **予測と因果の切り分け**、**操作変数法（IV / 2SLS）**による内生性の克服
+- パネルデータと**固定効果モデル**、ブートストラップ
+:::
+:::
+::: {.column width="40%"}
+::: {.code-output}
+**演習の順番（`11_regress.qmd`）**
+
+1. データの汚れ発見（問1）
+2. 記述統計・単回帰と重回帰（問2〜3）
+3. ダミー・非線形・交互作用（問4〜6）
+4. 診断と改善（問7〜10）
+5. 予測と因果・操作変数 IV（問11〜12）
+6. 発展：固定効果・ブートストラップ（発展A・B）
+7. レポート：社長への提言（問15）
+
+**この資料の Q1〜Q3 の考え方がそのまま土台になります**
+:::
+:::
+:::
+
+::: {.notes}
+学習資料の出口。実践演習ではこの資料の m_base を出発点に、診断と因果推論へ進む。
+:::

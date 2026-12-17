@@ -1,0 +1,1076 @@
+---
+title: "Rによる回帰分析 実践演習"
+subtitle: "ケース:広告費を削っても売上が落ちないのか?──カフェチェーン300店舗の売上分析"
+author: "経営学部 教学用教材:架空データ"
+date: today
+format:
+  html:
+    theme: flatly
+    toc: true
+    toc-depth: 3
+    toc-title: "目次"
+    number-sections: true
+    number-depth: 2
+    code-fold: show
+    code-summary: "Rコードを表示"
+    highlight-style: github
+    fig-width: 8
+    fig-height: 5
+    fontsize: 10.5pt
+    link-external-newwindow: true
+execute:
+  echo: true
+  warning: false
+  message: false
+  error: false
+---
+
+::: {.callout-important title="この教材について"}
+- データは教学目的で人工生成した**完全な架空データ**です。実在の企業・数値とは一切関係ありません。
+- 教員は DGP(データ生成過程)と**真の係数**を知っているため、生徒の推定値と照合して「推定誤差」「バイアス」を体感させることができます。
+- 本ファイルは実行すると `cafe_sales.csv` / `cafe_panel.csv` を生成し、以降の分析がすべて動きます。
+:::
+
+# はじめに
+
+## 教材設計の狙い
+
+| 設計上の工夫 | 教育的効果 |
+|---|---|
+| **全変数・パラメータを教員が設計(=「真の値」が既知)** | 推定値を真値と照合でき、「推定誤差」「バイアス」を体感できる |
+| **売上に正の効果を持ち、広告費とも相関する「観測できない店舗の魅力」を仕込む** | 重回帰をしても消えない**内生性(過大推定)** を体験できる |
+| **本部がランダムに選んだ「広告支援キャンペーン」対象ダミー(`ad_push`)** | ランダム化チェック → ITT → 操作変数法(2SLS)への自然な接続 |
+| **効果ゼロの変数・強い相関変数・桁誤り・欠損を意図的に混入** | 多重共線性、外れ値と影響点、`na.action`、モデル間データ不一致など実データの「事故」を安全に再現 |
+| **目的変数を対数化した双対数モデル** | 弾力性の解釈 → 実務換算(金額・損益)まで一気に繋がる |
+| **最終課題が「社長への提言」** | 係数解釈 → 経営判断への落し込み |
+
+## 到達目標
+
+1. `lm()` で重回帰を実行し、係数・標準誤差・t値・p値・調整済みR² を**日本語で正しく言い換える**こと
+2. 対数変換の4通りの係数解釈を使い分け、**実務上の金額換算**ができること
+3. ダミー変数・交互作用・非線形項を扱い、**限界効果**を計算できること
+4. 残差分析・VIF・ロバスト標準誤差・影響点検出で**モデルの健全性を診断**できること
+5. 「相関からの推定」と「因果推定」の違いを説明し、**操作変数法の発想**を理解すること
+6. 推定結果を**経営施策の損益試算**に翻訳できること
+
+## 環境構築(初回のみ)
+
+```{r}
+#| code-fold: true
+pacman::p_load(tidyverse, broom, modelsummary, lmtest, sandwich, car, marginaleffects, emmeans, rsample, yardstick, modelr, AER, fixest)
+load_opt <- function(pkg) require(pkg, character.only = TRUE, quietly = TRUE)
+```
+
+# ケース本文(学生配布用)
+
+> **株式会社アオバコーヒー(架空)は全国300店舗のカフェチェーンです。**
+>
+> 来期予算審議で、Marketing本部は「**広告出稿費を10%削減したい。売上を落とさず削減できる**」と主張し、財務部は「根拠を示せ」と反発しています。
+>
+> あなたは企画部アナリストとして、全国300店舗の2024年度(12か月平均)データを使い、以下に答えます。
+>
+> - **Q1** 広告費が多い店舗は本当に売上が多いのか。その差は「広告の効果」か「もともと強い立地の店だから広告も多いのか」?
+> - **Q2** 店舗の性質(都市タイプ・商圏・競合・店齢・価格・規模)を統制すると、広告の売上効果はどのくらいか。**%で解釈**せよ。
+> - **Q3** 広告を10%削減すると売上・粗利はそれぞれ何円くらい動くか。**削減は実行すべきか**を根拠付きで90秒で説明せよ。
+
+# データの生成
+
+以下のスクリプトが `cafe_sales.csv` を生成します。乱数生成のみ base 関数を使い、データの組み立ては tibble / dplyr で行っています。
+
+```{r}
+#| label: make-data
+set.seed(20250607)
+n <- 300
+
+## (0) 観測できない変数「店舗の魅力・立地質」u ... 内生性の源泉
+u <- rnorm(n)
+
+## (1) 店舗属性
+city_lvl <- c("都心", "駅周辺", "郊外", "住宅街")
+city <- sample(city_lvl, n, replace = TRUE, prob = c(.22, .32, .26, .20))
+
+base_attr <- tibble(store_id = seq_len(n), city) |>
+    mutate(
+        open_years = round(runif(n(), .5, 20), 1),
+        seats = as.integer(pmax(20, rnorm(n(), case_when(
+            city == "都心" ~ 58,
+            city == "駅周辺" ~ 55,
+            city == "郊外" ~ 82,
+            TRUE ~ 46
+        ), 14))),
+        staff = as.integer(pmax(4, .25 * seats + rnorm(n(), 4, 2.5))), # seatsとr≈0.9
+        pop_density = round(pmax(.4, rlnorm(n(),
+            meanlog = log(case_when(
+                city == "都心" ~ 15,
+                city == "駅周辺" ~ 8,
+                city == "郊外" ~ 3,
+                TRUE ~ 6
+            )), sdlog = .45
+        )), 1),
+        competitors = as.integer(pmin(20, rpois(n(), .6 + .25 * pop_density))),
+        price_avg = as.integer(pmax(380, round(rnorm(n(), case_when(
+            city == "都心" ~ 640,
+            city == "駅周辺" ~ 570,
+            city == "郊外" ~ 520,
+            TRUE ~ 480
+        ), 60) / 5) * 5)),
+        delivery_ratio = round(pmin(.55, pmax(.02, rnorm(n(), .22, .12))), 3),
+        ## 【仕掛け】売上に「真の効果ゼロ」の変数(郊外ダミーと相関)
+        parking = as.integer(pmax(0, if_else(city == "郊外",
+            rnorm(n(), 40, 10), rnorm(n(), 10, 5)
+        ))),
+        ## 【仕掛け】本部がランダムに選んだ広告支援対象(操作変数用)
+        ad_push = rbinom(n(), 1, .35)
+    )
+
+## (2) 広告出稿費(月平均・千円)。魅力 u に影響される = 内生性の原因
+ads <- base_attr |>
+    mutate(
+        log_ad = 5.40 + .60 * log(seats / 50) + .15 * log(pop_density / 5) +
+            .30 * (open_years <= 3) + .25 * u + .35 * ad_push + rnorm(n(), 0, .50),
+        ad_spend = round(exp(log_ad))
+    )
+
+## (3) 月平均売上(万円):真のモデル
+truth <- ads |>
+    mutate(
+        log_sales = 8.55 +
+            .25 * log_ad + .15 * log_ad * (open_years <= 3) -
+            .85 * log(price_avg) +
+            .30 * log(pop_density) -
+            .10 * log1p(competitors) +
+            .18 * log(seats) +
+            .04 * open_years - .0015 * open_years^2 +
+            .50 * delivery_ratio +
+            .05 * (city == "駅周辺") + .12 * (city == "郊外") -
+            .08 * (city == "住宅街") +
+            .25 * u + rnorm(n(), 0, .20 + .0025 * seats), # 大きい店は変動も大きい
+        sales = round(exp(log_sales)),
+        visitors = as.integer(round(sales * 10000 / price_avg * exp(rnorm(n(), 0, .08))))
+    )
+
+## (4) 実データ的「汚れ」を意図的に仕込む
+set.seed(4242)
+na_id_ad <- sample(setdiff(seq_len(n), 7), 12)
+na_id_dl <- sample(seq_len(n), 8)
+
+dirt <- truth |>
+    mutate(
+        ad_spend       = if_else(store_id %in% na_id_ad, NA_real_, ad_spend),
+        delivery_ratio = if_else(store_id %in% na_id_dl, NA_real_, delivery_ratio),
+        ad_spend       = if_else(store_id == 7, ad_spend * 8, ad_spend) # ★桁誤り
+    )
+
+## (5) 出力
+dirt |>
+    transmute(store_id,
+        city_type = city, open_years, seats, staff, pop_density,
+        competitors, price_avg, delivery_ratio, parking, ad_push,
+        ad_spend, sales, visitors
+    ) |>
+    write_csv("data/cafe_sales.csv")
+
+dirt |>
+    summarise(
+        平均売上_万円 = round(mean(sales)),
+        中央値_万円 = round(median(sales)),
+        広告対象店数 = sum(ad_push),
+        広告欠損件数 = sum(is.na(ad_spend)),
+        デリバリー欠損 = sum(is.na(delivery_ratio))
+    )
+```
+
+# コードブック
+
+| 変数名 | 型 | 内容 | 単位 |
+|---|---|---|---|
+| `store_id` | 整数 | 店舗ID(1–300) | – |
+| `city_type` | 因子 | 都市タイプ(都心/駅周辺/郊外/住宅街) | – |
+| `open_years` | 数値 | 開店からの年数 | 年 |
+| `seats` / `staff` | 整数 | 座席数 / 従業員数 | 席・人 |
+| `pop_density` | 数値 | 商圏(半径1km)人口密度 | 千人/km² |
+| `competitors` | 整数 | 半径500mの競合店数 | 店 |
+| `price_avg` | 整数 | 平均注文単価 | 円 |
+| `delivery_ratio` | 数値 | デリバリー比率(0–0.55) | 比率 |
+| `parking` | 整数 | 駐車場台数 | 台 |
+| `ad_push` | 0/1 | 本部ランダム選定の広告支援対象店 | – |
+| `ad_spend` | 数値 | **月平均広告出稿費(12件欠損・1件桁誤り)** | 千円 |
+| `sales` | 数値 | **月平均売上** | 万円 |
+| `visitors` | 整数 | 月間客数 | 人 |
+
+# 教員用:真のモデルと想定結果
+
+::: {.callout-tip collapse="true" title="真のモデル(目的変数:log 月間売上)"}
+| 変数 | 真値 | 読み |
+|---|---|---|
+| log(広告費) | **+0.25** | 広告の売上弾力性 |
+| log(広告費)×新店 | **+0.15** | 新店では 0.40 |
+| log(価格) | **−0.85** | 価格弾力性(客数では −1.85) |
+| log(人口密度) | +0.30 | |
+| log(1+競合) | −0.10 | |
+| log(座席数) | +0.18 | |
+| 開店年数 | +0.04y / 二乗 −0.0015y² | 頂点 ≈13年 |
+| デリバリー比率 | +0.50 | |
+| 駅周辺/郊外/住宅街 | +0.05 / +0.12 / −0.08 | 基準=都心 |
+| `parking`, `ad_push` | **0** | 検定用のからくり変数 |
+:::
+
+::: {.callout-warning collapse="true" title="想定される推定結果(目安)"}
+- log(広告費):単回帰 0.35 → 重回帰 **0.38前後**(真値0.25を**過大**)
+- log(価格) −0.8前後 / log(人口密度) +0.30 / log(1+競合) −0.10(いずれも有意)
+- `parking`・`ad_push`:0.00±0.03(**有意でない**)
+- `seats`+`staff` 同時投入:VIF≈5、`seats` の t値が半減
+- 7番店(桁誤り)を含む/除く:広告係数が 0.03前後ズレ
+- 調整済みR²:0.45前後
+- 2SLS(IV=`ad_push`):広告弾力性 **0.20–0.30**、第1段 F≈80–100
+:::
+
+# 全問共通のセットアップ
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(broom)
+
+cafe <- read_csv("data/cafe_sales.csv", show_col_types = FALSE) |>
+    mutate(
+        city_type   = factor(city_type, levels = city_lvl),
+        l_sales     = log(sales),
+        l_ad        = log(ad_spend),
+        l_price     = log(price_avg),
+        l_pop       = log(pop_density),
+        l_visitors  = log(visitors),
+        l_seats     = log(seats),
+        l_comp      = log1p(competitors),
+        new_store   = as.integer(open_years <= 3),
+        new_store_f = factor(new_store, levels = c(0L, 1L), labels = c("老店", "新店"))
+    )
+```
+
+**分析対象データを1回だけ作って全モデルで共有します。** これはモデル間の n・R²・F値を比較可能にするための重要な手順です。
+
+```{r}
+#| label: ana-data
+vars_needed <- c(
+    "l_sales", "l_ad", "l_price", "l_pop", "l_comp", "l_seats",
+    "open_years", "delivery_ratio", "city_type"
+)
+
+cafe_ana <- cafe |> drop_na(all_of(vars_needed))
+cafe_ana |> count()
+
+m_base <- lm(
+    l_sales ~ l_ad + l_price + l_pop + l_comp + l_seats +
+        open_years + I(open_years^2) + delivery_ratio + city_type,
+    data = cafe_ana
+)
+
+m_base |>
+    glance() |>
+    select(nobs, r.squared, adj.r.squared, sigma)
+```
+
+# 第1部:基礎(相関 → 重回帰)
+
+## 問1 データの把握と「汚れ」発見
+
+**問い**:(a) 型と分布を確認。(b) 欠損は哪个変数に何件?(c) 目立つ異常値はあるか?(d) `ad_spend` 最大値がなぜ異常か説明せよ。
+
+```{r}
+#| label: q1-1
+glimpse(cafe)
+cafe |> summarise(across(everything(), \(x) sum(is.na(x))))
+cafe |>
+    slice_max(ad_spend, n = 5) |>
+    select(store_id, ad_spend, sales)
+```
+
+```{r}
+#| label: q1-2
+#| fig-cap: "売上分布"
+ggplot(cafe, aes(x = sales)) +
+    geom_histogram(bins = 30) +
+    geom_histogram(aes(x = log(sales)), bins = 30, fill = "steelblue", alpha = .5) +
+    labs(subtitle = "対数変換すると分布が正規に近づく")
+```
+
+::: {.callout-note title="指導メモ"}
+7番店の広告費が桁違いです(DGP上の桁誤り)。「まずデータを疑う」習慣づけがねらい。
+:::
+
+## 問2 記述統計と可視化
+
+**問い**:(a) 主要変数の平均・SD・**変数係数**を表に。(b) log-log 散布図+回帰直線。(c) 相関から重回帰係数は予測できるか?
+
+```{r}
+#| label: q2-1
+cafe |>
+    select(sales, ad_spend, price_avg, pop_density, competitors, seats, staff) |>
+    pivot_longer(everything(), names_to = "変数", values_to = "値") |>
+    group_by(変数) |>
+    summarise(
+        n = sum(!is.na(値)), 平均 = mean(値, na.rm = TRUE),
+        SD = sd(値, na.rm = TRUE), 最小 = min(値, na.rm = TRUE),
+        最大 = max(値, na.rm = TRUE),
+        変数係数 = SD / 平均, .groups = "drop"
+    ) |>
+    arrange(desc(変数係数))
+
+cor(cafe |> select(sales, ad_spend, pop_density, price_avg, competitors, seats, staff),
+    use = "pairwise.complete.obs"
+) |> round(2)
+```
+
+```{r}
+#| label: q2-2
+#| fig-cap: "広告費と売上(log-log)"
+ggplot(cafe, aes(l_ad, l_sales)) +
+    geom_point(alpha = .35) +
+    geom_smooth(method = "lm", formula = y ~ x, color = "firebrick") +
+    labs(
+        title = "広告費と売上(log-log)",
+        x = "log(月間広告費)", y = "log(月間売上)"
+    )
+```
+
+::: {.callout-note title="指導メモ"}
+(c)の答えは「できない」。相関は他経路の混在効果を含む → 多重回帰の必要性。
+:::
+
+## 問3 単回帰 → 重回帰(核心)
+
+**問い**:(a) 単回帰の傾きを「万円/千円」で解釈。(b) 双対数モデルを推定。(c) 広告・価格・人口密度の係数を**弾力性**として解釈。(d) 調整済みR²とF検定。
+
+```{r}
+#| label: q3-1
+m1 <- lm(sales ~ ad_spend, data = cafe_ana)
+m1 |> tidy(conf.int = TRUE)
+```
+
+```{r}
+#| label: q3-2
+m_base |>
+    tidy(conf.int = TRUE) |>
+    mutate(p.value = round(p.value, 4))
+anova(lm(l_sales ~ 1, data = cafe_ana), m_base) # モデル整体のF検定
+```
+
+```{r}
+#| label: q3-3
+#| fig-cap: "重回帰係数と95%信頼区間"
+m_base |>
+    tidy(conf.int = TRUE) |>
+    filter(term != "(Intercept)") |>
+    mutate(term = fct_reorder(term, estimate)) |>
+    ggplot(aes(estimate, term)) +
+    geom_vline(xintercept = 0, linetype = "dashed") +
+    geom_point(size = 2.5) +
+    geom_errorbarh(aes(xmin = conf.low, xmax = conf.high), height = .2) +
+    labs(title = "重回帰係数と95%信頼区間", subtitle = "目的変数:log(月間売上)")
+```
+
+::: {.callout-note title="指導メモ"}
+単回帰の傾きは「広告費1千円多い店舗は売上◯◯万円多い」にすぎず、**因果とは言い得ない**ことを必ず強調。
+:::
+
+## 問4 ダミー変数の読み方
+
+**問い**:(a) 基準水準は?(b)「郊外」係数を**都心との売上差(%)**に翻訳。(c) 基準を郊外に変え、どう変わったか説明。
+
+```{r}
+#| label: q4-1
+coef(m_base) |>
+    (\(b) b[grep("^city_type", names(b))])() |>
+    (\(x) round(exp(x) - 1, 3))()
+```
+
+```{r}
+#| label: q4-2
+cafe_ana <- cafe_ana |> mutate(city_ref = fct_relevel(city_type, "郊外"))
+
+m_ref <- lm(
+    l_sales ~ l_ad + l_price + l_pop + l_comp + l_seats +
+        open_years + I(open_years^2) + delivery_ratio + city_ref,
+    data = cafe_ana
+)
+m_ref |>
+    tidy(conf.int = TRUE) |>
+    filter(str_detect(term, "city_ref"))
+```
+
+```{r}
+#| label: q4-3
+#| eval: !expr 'load_opt("emmeans")'
+emmeans(m_base, ~city_type) |> pairs()
+```
+
+::: {.callout-note title="指導メモ"}
+「ダミーを全部入れると切片と完全 multicollinear(ダミーの罠)」を実際に試させる。
+:::
+
+## 問5 非線形:店齢の効果
+
+**問い**:(a) 開店年数の二乗項を含め、売上の店齢パターンを図示。(b) 最大化点を係数から計算。(c)「老舗なら広告を減らすべきか」に1行。
+
+```{r}
+#| label: q5-1
+grid <- cafe_ana |>
+    summarise(across(where(is.numeric), \(x) mean(x, na.rm = TRUE)),
+        city_type = first(city_type)
+    ) |>
+    mutate(city_type = factor(as.character(city_type), levels = city_lvl)) |>
+    select(-open_years) |>
+    crossing(open_years = seq(.5, 20, length.out = 100))
+
+grid$l_hat <- predict(m_base, newdata = grid)
+
+grid |>
+    ggplot(aes(open_years, l_hat)) +
+    geom_line(linewidth = 1, color = "steelblue") +
+    labs(
+        title = "店齢と予測売上(他変数は平均値で固定)",
+        x = "開店年数", y = "log(月間売上)"
+    )
+```
+
+```{r}
+#| label: q5-2
+b1 <- coef(m_base)[["open_years"]]
+b2 <- coef(m_base)[["I(open_years^2)"]]
+tibble(
+    線形係数 = round(b1, 4), 二乗係数 = round(b2, 5),
+    最大化点_年 = round(-b1 / (2 * b2), 1)
+)
+```
+
+::: {.callout-note title="指導メモ"}
+「有意でも曲線の形を読み違えると経営示唆が真逆になる」。
+:::
+
+# 第2部:診断と改善
+
+## 問6 交互作用:広告効果は店齢で違うか
+
+**問い**:(a) 交互作用項を投入。(b) 新店・老店それぞれの限界効果を計算し、差の有意性を検定。(c) 経営的示唆。
+
+```{r}
+#| label: q6-1
+m_int <- lm(
+    l_sales ~ l_ad * new_store + l_price + l_pop + l_comp + l_seats +
+        open_years + I(open_years^2) + delivery_ratio + city_type,
+    data = cafe_ana
+)
+
+m_int |>
+    tidy(conf.int = TRUE) |>
+    filter(str_detect(term, "l_ad|new_store"))
+```
+
+```{r}
+#| label: q6-2
+#| eval: !expr 'load_opt("car")'
+car::linearHypothesis(m_int, "l_ad:new_store = 0")
+```
+
+```{r}
+#| label: q6-3
+## 手計算で確実に:老店 = l_ad、新店 = l_ad + l_ad:new_store
+b <- coef(m_int)
+tibble(
+    老店の弾力性 = b[["l_ad"]],
+    新店の弾力性 = b[["l_ad"]] + b[["l_ad:new_store"]],
+    差 = b[["l_ad:new_store"]]
+) |> round(3)
+```
+
+```{r}
+#| label: q6-4
+#| eval: !expr 'load_opt("marginaleffects")'
+avg_slopes(m_int, variables = "l_ad", by = "new_store_f") |> summary(conf_lim = TRUE)
+```
+
+::: {.callout-note title="指導メモ"}
+交互作用ありのとき**主効果だけを読んではいけない**。新店 0.40 / 老店 0.25 が recovering できるかを真値と比較。
+:::
+
+## 問7 多重共線性
+
+**問い**:`staff` を追加して (a) 係数・SE・t値がどう変わったか表に。(b) VIF を手計算と `car::vif` で確認。(c) なぜ如此だったか。
+
+```{r}
+#| label: q7-1
+m_mc <- lm(
+    l_sales ~ l_seats + staff + l_ad + l_price + l_pop + l_comp +
+        open_years + I(open_years^2) + delivery_ratio + city_type,
+    data = cafe_ana
+)
+
+bind_rows(
+    m_base |> tidy() |> mutate(model = "基本"),
+    m_mc |> tidy() |> mutate(model = "staff追加")
+) |>
+    select(model, term, estimate, std.error, statistic) |>
+    pivot_wider(names_from = model, values_from = c(estimate, std.error, statistic)) |>
+    filter(term %in% c("l_seats", "staff")) |>
+    mutate(across(where(is.numeric), round, 4))
+```
+
+```{r}
+#| label: q7-2
+pred_terms <- c(
+    "l_ad", "l_price", "l_pop", "l_comp", "l_seats", "staff",
+    "open_years", "delivery_ratio"
+)
+
+r2_j <- map_dbl(pred_terms, \(v) {
+    f <- as.formula(paste(v, "~", paste(setdiff(pred_terms, v), collapse = " + ")))
+    summary(lm(f, data = cafe_ana))$r.squared
+}) |> set_names(pred_terms)
+
+tibble(変数 = names(r2_j), VIF = 1 / (1 - r2_j)) |> arrange(desc(VIF))
+```
+
+```{r}
+#| label: q7-3
+#| eval: !expr 'load_opt("car")'
+car::vif(m_mc) |> round(2)
+```
+
+::: {.callout-note title="指導メモ"}
+「SE だけが膨らむ(係数そのものはほぼ不変)」→ 検出力の低下として理解させる。
+:::
+
+## 問8 不均一分散とロバスト標準誤差
+
+**問い**:(a) 残差プロットから何读的できるか。(b) BP検定と手計算の χ² 統計量。(c) ロバストSEでt値はどう変わったか。**なぜ座席数が多い店で分散が大きい**?
+
+```{r}
+#| label: q8-1
+#| fig-cap: "残差プロット(漏斗形状が見て取れるはず)"
+cafe_ana |>
+    mutate(fit = fitted(m_base), res = resid(m_base)) |>
+    ggplot(aes(fit, res)) +
+    geom_point(alpha = .35) +
+    geom_hline(yintercept = 0, linetype = "dashed") +
+    geom_smooth(method = "loess", formula = y ~ x, se = FALSE, color = "firebrick")
+```
+
+```{r}
+#| label: q8-2
+cafe_ana |>
+    mutate(res = resid(m_base), fit = fitted(m_base)) |>
+    summarise(n = n(), R2res = cor(res, fit)^2, 統計量 = n * R2res)
+```
+
+```{r}
+#| label: q8-3
+#| eval: !expr 'load_opt("lmtest")'
+bptest(m_base)
+```
+
+```{r}
+#| label: q8-4
+## ロバスト標準誤差(HC3)を手で組んで理解する
+if (load_opt("sandwich")) {
+    V <- sandwich::vcovHC(m_base, type = "HC3")
+    se_reg <- sqrt(diag(V))
+    tibble(
+        項 = names(coef(m_base)),
+        推定値 = round(coef(m_base), 4),
+        通常SE = round(summary(m_base)$coefficients[, "Std. Error"], 4),
+        ロバストSE = round(se_reg, 4),
+        t値_通常 = round(coef(m_base) / summary(m_base)$coefficients[, "Std. Error"], 3),
+        t値_ロバスト = round(coef(m_base) / se_reg, 3)
+    )
+}
+```
+
+::: {.callout-note title="指導メモ"}
+本データは「大きい店=変動大」で不均一分散が起きています。手組み表が最も確実で教育的です。
+:::
+
+## 問9 外れ値と影響点
+
+**問い**:(a) 異常店舗を特定。(b) Cook's D 上位5店舗。(c) 除外前後で広告係数はいくつ動いたか。**「外れ値=削除ベター」か議論せよ**。
+
+```{r}
+#| label: q9-1
+cafe_ana |>
+    slice_max(ad_spend, n = 3) |>
+    select(store_id, ad_spend, sales, l_ad, l_sales)
+```
+
+```{r}
+#| label: q9-2
+tibble(
+    store_id = cafe_ana$store_id,
+    hat = hatvalues(m_base),
+    cooks_d = cooks.distance(m_base),
+    std_resid = rstandard(m_base)
+) |>
+    arrange(desc(cooks_d)) |>
+    slice_head(n = 5) |>
+    mutate(across(where(is.numeric), \(x) round(x, 3)))
+```
+
+```{r}
+#| label: q9-3
+m_no_out <- update(m_base, data = cafe_ana |> filter(store_id != 7))
+
+bind_rows(
+    m_base |> tidy() |> filter(term == "l_ad") |> mutate(モデル = "基本(汚れたまま)"),
+    m_no_out |> tidy() |> filter(term == "l_ad") |> mutate(モデル = "7番店を除外")
+) |>
+    select(モデル, estimate, std.error, p.value) |>
+    mutate(across(where(is.numeric), round, 4))
+```
+
+```{r}
+#| label: q9-4
+ggplot(cafe_ana, aes(l_ad, l_sales)) +
+    geom_point(alpha = .3) +
+    geom_point(data = cafe_ana |> filter(store_id == 7), colour = "red", size = 3) +
+    labs(subtitle = "log-log 散布図上の異常点")
+
+ggplot(tibble(store_id = cafe_ana$store_id, d = cooks.distance(m_base))) +
+    geom_col(aes(store_id, d), fill = "steelblue") +
+    labs(title = "Cook's D", x = "store_id", y = "Cook's distance")
+```
+
+::: {.callout-note title="指導メモ"}
+**外れ値(X空間で遠い=レバレッジ)と影響点(Cook's D)は別物**。データエラーの修正と「都合よく外す」の線引きを経営的倫理として議論。
+:::
+
+## 問10 モデル選択の落とし穴
+
+**問い**:(a) `parking` を追加するとどうなるか(真の効果はゼロ)。(b) 無作為ノイズ10個を入れると「有意」は何個出るか。(c) `step()` の危険性を2行で。
+
+```{r}
+#| label: q10-1
+m_pk <- update(m_base, . ~ . + parking)
+m_pk |>
+    tidy() |>
+    filter(term == "parking")
+```
+
+```{r}
+#| label: q10-2
+set.seed(1)
+noise_df <- cafe_ana |>
+    bind_cols(as_tibble(setNames(
+        replicate(10, rnorm(nrow(cafe_ana)), simplify = FALSE),
+        paste0("noisy", 1:10)
+    )))
+
+pvals <- map_dbl(paste0("noisy", 1:10), \(v)
+lm(reformulate(v, response = "l_sales"), data = noise_df) |>
+    tidy() |>
+    slice(2) |>
+    pull(p.value))
+
+tibble(変数 = paste0("noisy", 1:10), p値 = round(pvals, 3)) |>
+    mutate(有意_5pct = p値 < .05) |>
+    arrange(p値)
+```
+
+::: {.callout-note title="指導メモ"}
+10個のノイズのうち平均0.5個が「有意」になる → **多重検定・p-hacking・step() の過信**の危険性。「統計的に有意=実務的に意味がある」ではない。
+:::
+
+# 第3部:因果と応用
+
+## 問11 予測と因果は別物
+
+**問い**:(a) 7:3分割でRMSE・R²を計算。(b) 広告係数を**外した**モデルとの比較。(c) 予測精度と因果効果の違いを説明せよ。
+
+```{r}
+#| label: q11-1
+#| eval: !expr 'load_opt("rsample") && load_opt("yardstick")'
+set.seed(2025)
+split <- initial_split(cafe_ana, prop = .7, strata = city_type)
+tr <- training(split)
+te <- testing(split)
+
+fit_tr <- lm(l_sales ~ l_ad + l_price + l_pop + l_comp + l_seats +
+    open_years + I(open_years^2) + delivery_ratio + city_type, data = tr)
+
+pred_full <- bind_cols(te, tibble(pred = predict(fit_tr, newdata = te)))
+pred_full |>
+    yardstick::rmse(truth = l_sales, estimate = pred) |>
+    bind_rows(yardstick::mae(pred_full, truth = l_sales, estimate = pred)) |>
+    bind_rows(yardstick::rsq(pred_full, truth = l_sales, estimate = pred))
+```
+
+```{r}
+#| label: q11-2
+#| eval: !expr 'load_opt("rsample") && load_opt("yardstick")'
+#| fig-cap: "予測値と実測値"
+pred_full |>
+    ggplot(aes(l_sales, pred)) +
+    geom_point(alpha = .4) +
+    geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+    coord_fixed(ratio = 1) +
+    labs(x = "実測 log(売上)", y = "予測 log(売上)")
+```
+
+```{r}
+#| label: q11-3
+#| eval: !expr 'load_opt("rsample") && load_opt("yardstick")'
+fit_no_ad <- lm(l_sales ~ l_price + l_pop + l_comp + l_seats +
+    open_years + I(open_years^2) + delivery_ratio + city_type, data = tr)
+
+pred_no_ad <- bind_cols(te, tibble(pred = predict(fit_no_ad, newdata = te)))
+
+bind_rows(
+    "広告あり" = pred_full |> yardstick::rmse(truth = l_sales, estimate = pred),
+    "広告なし" = pred_no_ad |> yardstick::rmse(truth = l_sales, estimate = pred)
+)
+```
+
+::: {.callout-note title="指導メモ"}
+「予測精度の寄与」と「因果効果の大きさ」は別軸。予測には使えても施策判断には使えない、という切り分け。
+:::
+
+## 問12 内生性と操作変数(IV / 2SLS)★最重要
+
+**問い**:(a) `ad_push` 群のランダム化チェック。(b) 第1段・約式・Wald比。(c) 2SLSで再推定し重回帰と比較。(d) なぜ 0.38 → 0.25 になるのか。
+
+```{r}
+#| label: q12-1
+cafe_ana |>
+    group_by(ad_push) |>
+    summarise(
+        across(
+            c(open_years, seats, pop_density, price_avg, delivery_ratio),
+            \(x) mean(x, na.rm = TRUE)
+        ),
+        n = n(), .groups = "drop"
+    ) |>
+    mutate(across(where(is.numeric), round, 2))
+```
+
+```{r}
+#| label: q12-2
+map_dbl(
+    c("open_years", "seats", "pop_density", "price_avg", "delivery_ratio"),
+    \(v) t.test(cafe_ana[[v]] ~ factor(cafe_ana$ad_push))$p.value
+) |>
+    enframe("変数", "p値") |>
+    mutate(有意_5pct = p値 < .05)
+```
+
+```{r}
+#| label: q12-3
+ctrl <- "l_price + l_pop + l_comp + l_seats + open_years + I(open_years^2) + delivery_ratio + city_type"
+
+m_fs <- lm(as.formula(paste("l_ad    ~ ad_push +", ctrl)), data = cafe_ana)
+m_rf <- lm(as.formula(paste("l_sales ~ ad_push +", ctrl)), data = cafe_ana)
+
+tibble(
+    第1段_広告費への効果 = coef(m_fs)[["ad_push"]],
+    約式_売上への効果 = coef(m_rf)[["ad_push"]],
+    Wald比 = coef(m_rf)[["ad_push"]] / coef(m_fs)[["ad_push"]]
+) |>
+    round(4)
+```
+
+```{r}
+#| label: q12-4
+#| eval: !expr 'load_opt("AER")'
+iv <- AER::ivreg(
+    as.formula(paste("l_sales ~ l_ad +", ctrl, "| ad_push +", ctrl)),
+    data = cafe_ana
+)
+summary(iv, diagnostics = TRUE) # 第1段F(弱操作変数検定)を含む
+```
+
+```{r}
+#| label: q12-5
+#| eval: !expr 'load_opt("modelsummary")'
+modelsummary::modelsummary(
+    list("重回帰OLS" = m_base, "OLS+交互作用" = m_int, "2SLS(IV=ad_push)" = iv),
+    estimate = "{estimate} [{conf.low}, {conf.high}]",
+    statistic = "std.error",
+    gof_map = c("nobs", "r.squared", "adj.r.squared"),
+    title = "広告の売上弾力性:OLS と 2SLS の比較"
+)
+```
+
+```{r}
+#| label: q12-6
+## 補足:ad_push を直接 넣っても売上への有意な効果は出ないはず
+m_chk <- update(m_base, . ~ . + ad_push)
+m_chk |>
+    tidy() |>
+    filter(term %in% c("l_ad", "ad_push")) |>
+    mutate(across(where(is.numeric), round, 4))
+```
+
+::: {.callout-warning title="指導メモ(核心)"}
+- 重回帰の 0.38 は「広告の効果 + もともと売れる店の魅力」の混ざり物。
+- `ad_push` は**売上に直接効果がない**ため、広告費の variation のうち「無作為な部分」だけを使って識別できる → 0.25 前後に收缩。
+- 操作変数の2条件(「Xと相関する」「Yに直接影響しない」)を生徒の言葉で言わせる。
+:::
+
+# 発展A:パネルデータと固定効果
+
+## `02_make_panel.R`(60店舗 × 24か月)
+
+```{r}
+#| label: make-panel
+set.seed(777)
+S <- 60
+Tm <- 24
+
+store_df <- tibble(
+    store = seq_len(S),
+    a_i = rnorm(S, 0, .45),
+    price_i = rnorm(S, 560, 40),
+    seats = round(pmax(20, rnorm(S, 60, 15))),
+    mu_ad = rlnorm(S, 5.7, .45)
+)
+
+month_df <- tibble(month = seq_len(Tm), m_t = rnorm(Tm, 0, .25))
+
+panel <- expand_grid(store = seq_len(S), month = seq_len(Tm)) |>
+    left_join(store_df, by = "store") |>
+    left_join(month_df, by = "month") |>
+    mutate(
+        temp = rnorm(n(), 15, 9),
+        price = price_i + rnorm(n(), 0, 8),
+        ad = round(pmax(60, mu_ad * exp(rnorm(n(), 0, .30)))),
+        l_ad = log(ad),
+        l_price = log(price),
+        l_sales = 11.2 + a_i + m_t + .28 * l_ad - 1.05 * l_price + .012 * temp +
+            rnorm(n(), 0, .22),
+        sales = round(exp(l_sales))
+    )
+
+panel |> write_csv("data/cafe_panel.csv")
+panel |> count()
+```
+
+## 固定効果推定(真値:広告 0.28 / 価格 −1.05)
+
+```{r}
+#| label: q13-1
+panel <- read_csv("cafe_panel.csv", show_col_types = FALSE)
+lm_pool <- lm(l_sales ~ l_ad + l_price + temp, data = panel)
+lm_pool |> tidy(conf.int = TRUE)
+```
+
+```{r}
+#| label: q13-2
+#| eval: !expr 'load_opt("fixest")'
+fixest::feols(l_sales ~ l_ad + l_price + temp | store + month,
+    data = panel, vcov = ~store
+) |> summary()
+```
+
+```{r}
+#| label: q13-3
+#| eval: !expr 'load_opt("fixest")'
+## 時間不変変数 seats は店舗FEに吸収され、係数が出ない(NA)ことを確認
+fixest::feols(l_sales ~ l_ad + l_price + temp + seats | store + month,
+    data = panel
+) |> summary()
+```
+
+::: {.callout-note title="指導メモ"}
+「固定効果とは店舗ごとの切片を自由にさせるもの」「時間不変の変数は同定できない」を体感させる。
+:::
+
+# 発展B:ブートストラップで不確実性を直接見る
+
+```{r}
+#| label: q14-1
+f <- l_sales ~ l_ad * new_store + l_price + l_pop + l_comp + l_seats +
+    open_years + I(open_years^2) + delivery_ratio + city_type
+```
+
+```{r}
+#| label: q14-2
+#| eval: !expr 'load_opt("modelr")'
+set.seed(123)
+boot <- modelr::bootstrap(cafe_ana, 1000)
+
+boot_coef <- boot |>
+    mutate(coef = map(strap, \(d) {
+        m <- tryCatch(lm(f, data = d), error = function(e) NULL)
+        if (is.null(m)) NULL else tidy(m)
+    })) |>
+    select(id = .id, coef) |>
+    unnest(coef)
+
+boot_coef |>
+    filter(term %in% c("l_ad", "l_ad:new_store")) |>
+    group_by(term) |>
+    summarise(
+        点推定 = median(estimate),
+        下限 = quantile(estimate, .025),
+        上限 = quantile(estimate, .975)
+    ) |>
+    mutate(across(where(is.numeric), round, 3))
+```
+
+```{r}
+#| label: q14-3
+#| eval: !expr 'load_opt("modelr")'
+#| fig-cap: "広告弾力性のブートストラップ分布"
+boot_coef |>
+    filter(term == "l_ad") |>
+    ggplot(aes(estimate)) +
+    geom_histogram(bins = 40, fill = "steelblue", alpha = .7) +
+    geom_vline(xintercept = coef(m_int)[["l_ad"]], color = "firebrick", linewidth = 1) +
+    labs(
+        title = "広告弾力性のブートストラップ分布(1000回)",
+        subtitle = "赤線:_point 推定値"
+    )
+```
+
+```{r}
+#| label: q14-4
+#| eval: !expr 'load_opt("modelr")'
+## 新店の限界効果 = l_ad + l_ad:new_store を再サンプルごとに計算
+# 修正案
+boot_coef |>
+    select(id, term, estimate) |>
+    pivot_wider(names_from = term, values_from = estimate) |>
+    summarise(
+        老店 = median(l_ad, na.rm = TRUE),
+        新店 = median(l_ad + `l_ad:new_store`, na.rm = TRUE)
+    ) |>
+    round(3)
+```
+
+::: {.callout-note title="指導メモ"}
+「信頼区間は"真値の95%が包まれる確率"であり、"真値が95%の確率で入る"ではない」を分布図を見せて訂正する。
+:::
+
+# 係数解釈テンプレート(板書用)
+
+| 関数形 | 例 | 係数 b の解釈 |
+|---|---|---|
+| lin–lin | `sales ~ ad_spend` | 広告費が1千円↑ → 売上は **b 万円**↑ |
+| log–lin | `l_sales ~ seats` | 座席が1席↑ → 売上は **約 100·b %**↑ |
+| lin–log | `sales ~ log(価格)` | 価格が1%↑ → 売上は **b/100 万円**↑ |
+| **log–log** | `l_sales ~ l_ad` | 広告費が1%↑ → 売上は **b %**↑(**弾力性**) |
+
+**経営レポート用の記述テンプレート**
+
+> 「其他の条件が同じであれば、広告出稿費が1%多い店舗では月間売上は約 **b** %高いと推定された(95%CI [L, U]、n=288、調整済みR²=0.46)。実務換算すると、月間広告費32万円の店舗で広告を10%増やすと売上は約 **◯万円** 程度上昇すると試算される。ただし本推定は店舗の"魅力"という観測不能要因を统制しきれていないため、**因果効果としては過大**である可能性がある(操作変数推定では 0.25)。」
+
+# よくある誤答と指導ポイント
+
+| # | 誤り | 訂正の言い方 |
+|---|---|---|
+| 1 | 「相関0.5=広告の効果」 | 混在効果を含む。統制後に初めて「他条件同じなら」が言える |
+| 2 | 「parking は p=0.6 だから効果ゼロと証明」 | 有意でない≠効果ゼロ。**信頼区間の幅**で話す |
+| 3 | 「R²=0.46 は低くて失敗」 | cross-sectional な店舗売上では普通。**目的(予測か因果か)**で評価軸が違う |
+| 4 | ダミーの係数を「郊外の売上」と思い込む | 基準カテゴリーとの**差** |
+| 5 | 交互作用モデルで主効果だけ読む | 限界効果 = b₁ + b₂×修飾変数 |
+| 6 | log-y の係数を「%」と言う | 100·b % の近似。厳密には **exp(b)−1** |
+| 7 | 外れ値を機械的に削除 | データエラーかの検証 → 含める/除くの両報告 |
+| 8 | `step()` の結果を「最佳」と言う | 選びすぎたモデル。**理論駆動が原則** |
+| 9 | 欠損で n の違うモデルの R² を比較 | 分析データを固定してから比較 |
+| 10 | p=0.049 と 0.051 で評価が激変 | 効果量と実務的有意差で判断 |
+| 11 | 予測RMSEが下がった=因果が明確 | 予測精度と因果効果は別軸 |
+| 12 | 逆回帰に気づかない | 広告予算は**予想売上**に反応する → 内生性 |
+
+# 授業時間割の目安
+
+| 回 | 内容 | 該当する問 |
+|---|---|---|
+| 1(90分) | 回帰の考え方・単回帰→重回帰・係数解釈 | 問1–5 |
+| 2(90分) | 条件の診断と改善 | 問6–10 |
+| 3(90分) | 予測と因果・操作変数 | 問11–12 |
+| 4(90分・発展) | パネル固定効果 or ブートストラップ | 問13–14 |
+| レポート | 提言作成 | 問15 |
+
+# レポート課題(問15):「社長への提言」
+
+> **課題**:Marketing本部は「広告費10%削減」を主張している。以下に答えよ(2000字)。
+>
+> 1. 広告費を10%削減した場合、月間売上は何%・何万円変化すると推定されるか(点推定と95%CI)。
+> 2. 粗利率60%とすると、削減による**粗利への純影響**はいくらか(売上減と広告費減を両側で計算)。
+> 3. 新店・老店で示唆は変わるか。
+> 4. 価格を3%値上げする場合、売上・客数・粗利はそれぞれどう動くか。
+> 5. 本推定の**限界(内生性・外挿・単年度データ)** を3点挙げ、それぞれを解消する追加データ・手法を1つずつ提案せよ。
+
+## 算数の確認用ひな型
+
+```{r}
+#| label: q15-calc
+elast <- coef(m_int)[["l_ad"]] # 老店の弾力性(目安 0.25)
+margin <- .60 # 粗利率
+ad_now <- cafe_ana |>
+    summarise(m = mean(ad_spend, na.rm = TRUE)) |>
+    pull(m)
+sales_now <- cafe_ana |>
+    summarise(m = mean(sales, na.rm = TRUE)) |>
+    pull(m)
+
+# 修正案
+tibble(
+    削減率 = .10,
+    広告費減_万円 = ad_now * .10 / 10, # 千円→万円
+    売上変化率 = -elast * .10,
+    売上減_万円 = sales_now * elast * .10,
+    粗利減_万円 = sales_now * elast * .10 * margin,
+    純影響_万円 = 広告費減_万円 - 粗利減_万円 # 広告費削減額 - 粗利減少額
+) |> mutate(across(where(is.numeric), \(x) round(x, 1)))
+```
+
+::: {.callout-warning title="andonge"}
+弾力性 0.25 なら「広告10%減 → 売上2.5%減」で粗利純額は**マイナス**(削減非推奨)。OLS の 0.38 を使っても結論は同じだが、**IV推定が経営判断の質を決める**ことが最大のねらい。
+:::
+
+## 評価ルーブリック(100点)
+
+| 観点 | 配点 | 高得点の条件 |
+|---|---|---|
+| 実行の正確性 | 20 | 再現可能なコード、分析データを明示的に固定、欠損・外れ値処理を宣言 |
+| 係数解釈の正確性 | 25 | 関数形に応じた解釈、「他条件同じなら」句の使用、exp(b)−1 の区別 |
+| 不確実性の扱い | 15 | 信頼区間・n・R² を必ず併記 |
+| 因果推論の妥当性 | 20 | 内生性を指摘し、IV/固定効果など**具体的手法**を提示 |
+| 経営的示唆 | 20 | 金額換算まで行き、推奨/非推奨を明示し限界を3点述べる |
+
+# 付録:レポート雛形(report.qmd)
+
+以下をコピーして `report.qmd` の先頭に貼り付けます。
+
+```{r}
+#| label: template
+#| eval: false
+# ---- report.qmd の先頭 ----
+# ---
+# title: "広告費削減の提言"
+# author: "氏名"
+# format: docx
+# ---
+#
+# ## 1. データと前処理
+# (共通セットアップのコードを貼付)
+#
+# ## 2. 分析
+# (m_base / m_int / iv を推定し、modelsummary で1表にまとめる)
+#
+# ## 3. 結果の解釈(係数テンプレート使用)
+# ## 4. 診断(残差・VIF・ロバストSE・影響点)
+# ## 5. 経営的提言(損益試算)
+# ## 6. 限界と今後の検証
+```
+
+# 配布物リスト
+
+| ファイル | 内容 |
+|---|---|
+| `tutorial.qmd` | 本教材(実行済みHTMLとして Render 可) |
+| `cafe_sales.csv` | 実行後に生成される横断データ |
+| `cafe_panel.csv` | 実行後に生成されるパネルデータ |
+| `codebook` | 本資料の「コードブック」章 |
+| `report.qmd` | 付録の雛形 |
+
+::: {.callout-important}
+本データは完全な架空データです。実在の企業・団体・数値とは一切関係ありません。
+:::

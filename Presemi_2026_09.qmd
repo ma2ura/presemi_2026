@@ -1,7 +1,7 @@
 ---
 title: |
   <b>プレゼミ</b> <br>
-  <span style="color: #282A36; ">Day9 : イベント・スタディ実習 — 自分のPCで5ステップを体感しよう</span>
+  <span style="color: #282A36; ">Day9 : イベント・スタディ実習</span>
 author: "Soichi Matsuura"
 format:
   revealjs:
@@ -26,7 +26,7 @@ css: [mystyle.css, slide-fit.css]
 ```{r}
 #| purl: false
 #| echo: false
-pacman::p_load(tidyverse, patchwork, scale, ggthemes)
+pacman::p_load(tidyverse, patchwork, scales, ggthemes)
 # スライドの図で日本語が □ にならないようにする（教員側の描画設定）
 if (.Platform$OS.type == "windows") {
     grDevices::windowsFonts(jp = grDevices::windowsFont("Meiryo"))
@@ -47,14 +47,16 @@ fin   <- read_csv("data/ch04_financial_data.csv", show_col_types = FALSE)
 
 stock_ret <- stock |>
     arrange(firm_ID, month_ID) |>
-    group_by(firm_ID) |>
-    mutate(R = (stock_price * adjustment_coefficient + DPS) / lag(stock_price) - 1) |>
-    ungroup()
+    mutate(
+        .by = c("firm_ID"),
+        R = (stock_price * adjustment_coefficient + DPS) / lag(stock_price) - 1)
 
 mkt <- stock_ret |>
     filter(!is.na(R)) |>
-    group_by(month_ID) |>
-    summarise(R_m = mean(R, na.rm = TRUE), .groups = "drop")
+    summarise(
+        .by = c("month_ID"),
+        R_m = mean(R, na.rm = TRUE)
+        )
 
 stock_ar <- stock_ret |>
     left_join(mkt, by = "month_ID") |>
@@ -64,7 +66,7 @@ stock_ar <- stock_ret |>
 ## Day9：イベント・スタディ実習
 
 ::: {.code-output style="text-align:center; margin-top: 2em; font-size: 1.1em;"}
-前回（Day8）で **イベント・スタディの5ステップ** を理解しました。<br><br>
+前回で **イベント・スタディの5ステップ** を理解しました。<br><br>
 今日は、**自分のパソコンで R を動かして**、<br>
 <b>増配・減配・決算（Good/Bad News）・株式分割</b> に対して<br>
 <span class="markp">**CAR を自分で計算し、その経済的な意味を読み取る**</span> 実習です。
@@ -73,7 +75,7 @@ stock_ar <- stock_ret |>
 ## 今日の95分 {.smaller}
 
 | 時間 | 誰が | 内容 |
-|---|---|---|
+|---|---|------------|
 | 00–10 | 教員+学生 | **環境構築**（Positron・データ）と **5ステップ復習** |
 | 10–25 | 教員+学生 | **第1部 一緒に実装**：6月配当（増配・据置・減配）の CAR |
 | 25–37 | **学生** | **演習A**：12月配当の増配・減配で CAR を再現する |
@@ -91,7 +93,9 @@ stock_ar <- stock_ret |>
 :::
 
 ::: {.notes}
-今日は学生の「手」が動くことが最重要です。各演習は12分ずつ。できなかった学生にはヒントコードスライドを共有し、隣と相談させてください。
+今日は学生の「手」が動くことが最重要です。
+各演習は12分ずつ。
+できなかった学生にはヒントコードスライドを共有し、隣と相談させてください。
 :::
 
 # 準備：自分のPCで R を動かそう
@@ -100,7 +104,7 @@ stock_ar <- stock_ret |>
 
 ::: {.columns}
 ::: {.column width="50%"}
-### ① R と Positron（インストール済み）
+### ① R と Positron
 
 - 第5回までにインストール済みのはず
 - **Positron を開き、`presemi_09.R` を新規作成**して保存
@@ -113,12 +117,6 @@ stock_ar <- stock_ret |>
 pacman::p_load(tidyverse)
 ```
 
-- 初回だけ `pacman` をインストール：
-
-```{r}
-#| eval: false
-if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
-```
 :::
 :::
 
@@ -128,11 +126,11 @@ if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
 `data/` フォルダの中に、以下の2つの CSV を置きます：
 
 | ファイル | 中身 | 行数 |
-|---|---|---|
+|-----|------|---:|
 | `ch05_stock_data.csv` | 株価データ（1,515社 × 72か月） | `r fmt_n(95040)` 行 |
 | `ch04_financial_data.csv` | 財務データ（利益 `X` など、2015–2020） | `r fmt_n(7920)` 行 |
 
-> **両ファイルとも `firm_ID` と `year` を共有** → 結合して「決算イベント」を作れます！
+> **両ファイルとも `firm_ID` と `year` を共有** → 結合して「決算イベント」を作れる
 :::
 
 ::: {.notes}
@@ -144,29 +142,25 @@ ch05_stock_data.csv と ch04_financial_data.csv は同じ1,515社・同じ期間
 ## ワークスペースの準備 {.smaller}
 
 ::: {.columns}
-::: {.column width="50%"}
+::: {.column width="40%"}
 ### Positron の作業ディレクトリを設定
 
-```{r}
-#| eval: false
-# プロジェクトフォルダ（presemi_09.R と data/ が同じ階層）に移動
-setwd("~/presemi_2026_09")  # ← 自分のパスに置き換え
-```
+「ファイル」→「フォルダーを開く」で、作業用のフォルダを設定する。
 
 - `presemi_09.R` と `data/` フォルダが**同じ階層**にあること
 - 右下の **Files** パネルで `data/ch05_stock_data.csv` が見えることを確認
 :::
-::: {.column width="50%"}
+::: {.column width="60%"}
 ### 今日のコードの全体像
 
 ::: {.code-output}
 今日のコードは **3つのブロック** で構成されます：
 
-1. **共通ブロック**（毎回同じ）：データ読み込み → リターン → AR
+1. **共通ブロック**（毎回同じ）：データ読込み → リターン → AR
 2. **イベント特定ブロック**（演習ごとに変わる）：Step 1
 3. **CAR計算ブロック**（毎回同じ）：Step 2–5
 
-> **演習のたびに「イベント特定ブロック」だけ書き換え**ればOK！
+> **演習のたびに「イベント特定ブロック」だけ書き換え**ればOK
 :::
 :::
 :::
@@ -189,28 +183,31 @@ stock <- read_csv("data/ch05_stock_data.csv", show_col_types = FALSE)
 fin   <- read_csv("data/ch04_financial_data.csv", show_col_types = FALSE)
 
 # --- Step 3: 株式リターン R（分割・配当調整済み） ---
-stock_ret <- stock |>
-    arrange(firm_ID, month_ID) |>
-    group_by(firm_ID) |>
-    mutate(R = (stock_price * adjustment_coefficient + DPS) / lag(stock_price) - 1) |>
-    ungroup()
+stock_ret <- stock |> 
+    arrange(firm_ID, month_ID) |> # 並び替え
+    mutate( #リターン計算
+        .by = c("firm_ID"),
+        R = (stock_price * adjustment_coefficient + DPS) / lag(stock_price) - 1
+        )
 
 # --- Step 4: 市場リターン R_m（等加重平均）と異常リターン AR ---
 mkt <- stock_ret |>
-    filter(!is.na(R)) |>
-    group_by(month_ID) |>
-    summarise(R_m = mean(R, na.rm = TRUE), .groups = "drop")
+    filter(!is.na(R)) |> # NAを除外
+    summarise(
+        .by = c("month_ID"),
+        R_m = mean(R, na.rm = TRUE), .groups = "drop"
+        )
 
 stock_ar <- stock_ret |>
-    left_join(mkt, by = "month_ID") |>
-    mutate(AR = R - R_m)
+    left_join(mkt, by = "month_ID") |> # 左結合
+    mutate(AR = R - R_m) # 異常リターン AR を計算
 
 cat("共通ブロック完了！ stock_ar の行数:", nrow(stock_ar), "\n")
 ```
 
 ::: {.code-output}
 このブロックを **一度実行** しておくと、`stock_ar`（全企業・全月の AR）が準備でき、<br>
-その後の各演習では **イベント特定 → CAR計算** だけで済みます。
+その後の各演習では **イベント特定 → CAR計算** だけで済む。
 :::
 
 ::: {.notes}
@@ -271,7 +268,7 @@ stock_ar の行数は 95,040 行（ただし最初の月や分割・配当月の
 
 ::: {.code-output}
 今日は、この5ステップを **`ch05_stock_data.csv` と `ch04_financial_data.csv`** で実装します。<br>
-月次データなので、Day8 と同じく **月単位（相対月数 τ ∈ [-6, +6]）** で進めます。
+月次データなので、Day8 と同じく **月単位（相対月数 $\tau \in [-6, +6]$ ）** で進めます。
 :::
 
 # 第1部：一緒に実装 — 6月配当の増配・減配
@@ -301,20 +298,22 @@ stock_ar の行数は 95,040 行（ただし最初の月や分割・配当月の
 events <- stock |>
     filter(month == 6) |>
     arrange(firm_ID, year) |>
-    group_by(firm_ID) |>
     mutate(
-        prev_DPS = lag(DPS),
-        cat = case_when(
+        .by = c("firm_ID"),
+        prev_DPS = lag(DPS), # 前年のDPS
+        cat = case_when( # 増配・据置・減配の分類
             is.na(prev_DPS) ~ NA_character_,
             DPS > prev_DPS ~ "増配",
             DPS < prev_DPS ~ "減配",
             TRUE ~ "据置"
-        )
-    ) |>
-    ungroup() |>
-    filter(!is.na(cat)) |>
-    select(firm_ID, event_month = month_ID, cat)
+        )) |>
+    filter(!is.na(cat)) |> # 欠損値を除外
+    select(firm_ID, event_month = month_ID, cat) # 必要な変数を残す
+```
 
+## 結果：増配・据置・減配の件数を確認すする
+
+```{r}
 count(events, cat)
 ```
 
@@ -402,7 +401,7 @@ car_sum |>
 
 ## Step 6（おまけ）：CAR は統計的に有意か？（t検定） {.smaller}
 
-「増配の CAR が $+3.8\%$」は、**運が良かっただけ**かもしれません。統計的にゼロと異なるかを **t検定** で確認します。
+「増配の CAR が $+3.8\%$」は、**運が良かっただけ**かも。統計的にゼロと異なるかを **t検定** で確認
 
 $$
 t = \frac{\overline{CAR}}{s / \sqrt{n}} \qquad \left( \overline{CAR}: \text{イベントごとのCARの平均}, \ s: \text{標準偏差}, \ n: \text{イベント数} \right)
@@ -423,15 +422,21 @@ car_test <- es |>
         .groups = "drop"
     ) |>
     mutate(mean_CAR = fp(mean_CAR), t = ft(t))
+```
 
+
+## Step 6 の結果を確認する
+
+```{r}
 print(car_test)
 ```
 
 ::: {.code-output}
-- **増配**：$t = $ `r ft(6.54)` → **有意**（市場は増配を高く評価）
-- **減配**：$t = $ `r ft(-9.95)` → **有意**（市場は減配を厳しく懲罰）
-- **据置**：$t = $ `r ft(-1.25)` → **有意でない**（何もしなければ反応なし）
+- **増配**： $t=$ `r ft(6.54)` → **有意**（市場は増配を高く評価）
+- **減配**： $t=$ `r ft(-9.95)` → **有意**（市場は減配を厳しく懲罰）
+- **据置**： $t=$ `r ft(-1.25)` → **有意でない**（何もしなければ反応なし）
 :::
+
 
 # 第2部：演習 — 別のイベントで5ステップを適用しよう
 
@@ -467,12 +472,11 @@ print(car_test)
 
 ```{r}
 #| eval: false
-# 演習A: 12月の中間配当（month == 12）
 events_dec <- stock |>
     filter(month == 12) |>              # ← ここを 6 から 12 に変更！
     arrange(firm_ID, year) |>
-    group_by(firm_ID) |>
     mutate(
+        .by = c("firm_ID"),
         prev_DPS = lag(DPS),
         cat = case_when(
             is.na(prev_DPS) ~ NA_character_,
@@ -481,9 +485,8 @@ events_dec <- stock |>
             TRUE ~ "据置"
         )
     ) |>
-    ungroup() |>
-    filter(!is.na(cat)) |>
-    select(firm_ID, event_month = month_ID, cat)
+    filter(!is.na(cat)) |> # 欠損値を除外
+    select(firm_ID, event_month = month_ID, cat) # 必要な変数を残す
 
 count(events_dec, cat)
 ```
@@ -764,9 +767,10 @@ events_split <- stock |>
   - 決算：**Bad News（赤字）のみ有意**（Good News は有意でない）→ 損失の痛みが利得の喜びより大きい
 :::
 
-::: {.code-output style="margin-top: 0.4em;"}
-**次回に向けて**：今日は月次データで5ステップとt検定を実装しました。次回は、**日次データ**を使った本格的なイベント・スタディ（推定ウィンドウ・イベントウィンドウの設計）や、**利益予想修正・自社株買い・M&A** などのイベントに拡張します！
-:::
+<!-- ::: {.code-output style="margin-top: 0.4em;"}
+**次回に向けて**：今日は月次データで5ステップとt検定を実装しました。
+次回は、**日次データ**を使った本格的なイベント・スタディ（推定ウィンドウ・イベントウィンドウの設計）や、**利益予想修正・自社株買い・M&A** などのイベントに拡張します！
+::: -->
 
 ::: {.notes}
 第9回のまとめ。今日は学生が自分のPCでRを動かし、イベント・スタディの5ステップとt検定を実装した。

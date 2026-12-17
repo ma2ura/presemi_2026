@@ -2,11 +2,23 @@
 title: "2026年12月4日(金) プレゼミ"
 author: "Soichi Matsuura"
 date: "2026-12-04"
+lang: ja
 format:
   html:
     code-line-numbers: false
     highlight-style: github
-    html-math-method: katex    embed-resources: true # CSS/JS/図をHTMLに埋め込み（単一ファイルで共有しやすいように）
+    html-math-method: katex    
+    embed-resources: true # CSS/JS/図をHTMLに埋め込み
+  typst:
+    papersize: a4
+    fontsize: 10.5pt
+    highlight-style: github
+    mainfont: "Hiragino Sans" # mainfontでの指定を推奨
+    margin:
+      x: 1cm
+      y: 1cm
+    page-numbering: "1"
+    margin-layout: false
 execute:
   warning: false
   message: false
@@ -59,7 +71,7 @@ fmt_n <- function(x) format(x, big.mark = ",") # 桁区切り
 
 ```{r}
 #| eval: false
-if (!requireNamespace("pacman", quietly = TRUE)) install.packages("pacman")
+install.packages("pacman")
 pacman::p_load(tidyverse)
 ```
 
@@ -77,7 +89,7 @@ glimpse(fin)
 **2つのデータファイル**（どちらも `firm_ID` と `year` を共有するので、結合できます）：
 
 | ファイル | 中身 | 単位 | 行数 |
-| :--- | :--- | :--- | :--- |
+| :--- | :------- | :--- | :--- |
 | `ch05_stock_data.csv` | 株価データ（1社1月＝1行） | 円 | `r fmt_n(nrow(stock))` 行 |
 | `ch04_financial_data.csv` | 財務データ（1社1年＝1行） | 百万円 | `r fmt_n(nrow(fin))` 行 |
 
@@ -103,7 +115,7 @@ Positron で、**`presemi_09.R` と `data/` フォルダが同じ階層**にな�
 - **今日のコードは3つのブロック**で構成されます：
 
 | ブロック | 内容 | 演習ごとに |
-| :--- | :--- | :--- |
+| :--- | :------ | :--- |
 | **① 共通ブロック** | データ読み込み → リターン `R` → AR | **毎回同じ**（先頭に1回だけ） |
 | **② イベント特定**（Step 1） | いつ・どの企業で何が起きたか | **書き換える** |
 | **③ CAR計算**（Step 2+5） | 相対月数 → CAR | ほぼ同じ（`events` の名前だけ変える） |

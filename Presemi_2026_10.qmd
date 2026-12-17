@@ -1,0 +1,813 @@
+---
+title: |
+  <b>プレゼミ</b> <br>
+  <span style="color: #282A36; ">Day12 : キャッシュフロー計算書を用いた重回帰分析</span>
+author: "Soichi Matsuura"
+format:
+  revealjs:
+    theme: ["default", "dracula.scss"]
+    transition: convex
+    slide-number: true
+    code-line-numbers: false
+    highlight-style: github
+    html-math-method: katex
+    width: 1400
+    height: 800
+    footer: "Ritsumeikan University, Business Administration"
+    logo: "img/rits_logo.png"
+    controls: true
+execute:
+  echo: true
+  warning: false
+  message: false
+css: [mystyle.css, slide-fit.css]
+---
+
+```{r}
+#| purl: false
+#| echo: false
+pacman::p_load(tidyverse, patchwork, scales, ggthemes, here, broom)
+# スライドの図で日本語が □ にならないようにする（教員側の描画設定）
+if (.Platform$OS.type == "windows") {
+    grDevices::windowsFonts(jp = grDevices::windowsFont("Meiryo"))
+    theme_set(theme_minimal(base_family = "jp", base_size = 15))
+} else {
+    theme_set(theme_minimal(base_family = "Hiragino Sans", base_size = 15))
+}
+options(pillar.print_max = 6, pillar.print_min = 6, width = 110)
+fmt_n  <- function(x) format(x, big.mark = ",")
+f2     <- function(x) sprintf("%.2f", x)
+f3     <- function(x) sprintf("%.3f", x)
+f4     <- function(x) sprintf("%.4f", x)
+
+# ============================================================
+# データ読み込み：教科書データ（ch10_fundamental_analysis.csv）
+# ============================================================
+cf_file <- "data/ch10_fundamental_analysis.csv"
+cf <- read_csv(here(cf_file), show_col_types = FALSE)
+
+# --- 分析の準備（学生には非表示の共通ブロック） ---
+cf2 <- cf |>
+    arrange(firm_id, year) |>
+    group_by(firm_id) |>
+    mutate(
+        roa      = operating_income / total_assets,  # 当期ROA
+        roa_next = lead(roa),                        # 来期ROA（被説明変数）
+        ocf_ta   = ocf / total_assets,               # 営業CF／総資産
+        icf_ta   = icf / total_assets,               # 投資CF／総資産
+        fcf_ta   = fcf / total_assets                # 財務CF／総資産
+    ) |>
+    ungroup() |>
+    filter(!is.na(roa_next))                         # 最終年度は除外
+```
+
+```{r}
+#| purl: false
+#| echo: false
+# Dickinson (2011) 型：CFの符号によるライフサイクル分類
+cf3 <- cf2 |>
+    mutate(
+        stage = case_when(
+            ocf < 0 & icf < 0 & fcf > 0 ~ "導入期",
+            ocf < 0 & icf < 0 & fcf < 0 ~ "導入期",
+            ocf < 0 & icf > 0 & fcf > 0 ~ "導入期",
+            ocf > 0 & icf < 0 & fcf > 0 ~ "成長期",
+            ocf > 0 & icf > 0 & fcf > 0 ~ "成長期",
+            ocf > 0 & icf < 0 & fcf < 0 ~ "成熟期",
+            ocf > 0 & icf > 0 & fcf < 0 ~ "Shakeout",
+            ocf < 0 & icf > 0 & fcf < 0 ~ "衰退期",
+            TRUE ~ "その他"
+        )
+    )
+```
+
+```{r}
+#| purl: false
+#| echo: false
+# 本番の回帰（表示用コードと同一内容）
+m1 <- lm(roa_next ~ ocf_ta + icf_ta + fcf_ta + sales + total_assets, data = cf2)
+m1_tidy   <- tidy(m1)
+m1_glance <- glance(m1)
+```
+
+## Day10：キャッシュフロー計算書を用いた重回帰分析
+
+::: {.code-output style="text-align:center; margin-top: 2em; font-size: 1.1em;"}
+**「企業の現在地」から「その先」は読めるか？**<br><br>
+今日は **Dickinson (2011)** の追試として、<br>
+<span class="markp">**キャッシュフロー計算書の3CFから企業のライフサイクルを捉え、</span>**<br>
+<span class="markp">**それが将来の企業業績を予測するのに有用かを重回帰分析で検証する**</span> 実習です。
+:::
+
+::: {.notes}
+Dickinson, V. (2011). "Cash Flow Patterns as a Proxy for Firm Life Cycle." The Accounting Review, 86(6), 1969–1994.
+ユーザー指定の "Dickison" は Dickinson の誤記と判断し、スライドでは Dickinson と表記する。
+学生に予想を先に入らせ、その後に分析結果で検証させる構成。
+:::
+
+## 今日の95分 {.smaller}
+
+| 時間 | 誰が | 内容 |
+|---|---|------------|
+| 00–10 | 教員+学生 | **導入**：今日の問いと予想（挙手） |
+| 10–30 | 教員 | **解説**：3CF・ライフサイクル5ステージ・Dickinson (2011) |
+| 30–40 | 教員 | **接近**：分類（粗い）→ 重回帰（連続値＋統制）へ |
+| 40–65 | 教員+学生 | **ライブ分析**：データ準備 → `lm()` → 出力の読み方 |
+| 65–75 | **学生** | **演習**：係数プロットと感度分析（変数追加） |
+| 75–85 | 教員+学生 | **補足分析**：Dickinson型分類ごとの将来ROA比較 |
+| 85–95 | 教員 | **解釈・制限事項・まとめ** |
+
+::: {.code-output style="margin-top: 0.4em; padding: 6px 14px; font-size: 0.9em;"}
+**今日のゴール**<br>
+① キャッシュフロー計算書の **3CF（OCF・ICF・FCF）の符号パターン** が企業のライフサイクルを表すことを理解する<br>
+② **`lm()` で重回帰分析** を実行し、係数・t値・p値・R² を**読み取れる**ようになる<br>
+③ CF項目から作った変数が**将来の企業業績（来期ROA）の有意な予測変数**であることを確認する
+:::
+
+::: {.notes}
+今回は教科書データ ch10_fundamental_analysis.csv（1,107社 × 2000〜2018年・非平衡パネル）を使用。スライドの数値はすべてこのデータから計算されている。
+:::
+
+# 導入：今日の問い
+
+## 今日の問い {.smaller}
+
+::: {.columns}
+::: {.column width="55%"}
+::: {.code-output}
+**利益計算書（P/L）だけを見て**、「この会社は将来も儲かるか」読めるでしょうか？
+
+営業利益（`operating_income`）は、その年の**結果**を映す鏡です。
+
+では、**キャッシュフロー計算書（C/F）** を見れば、
+**企業の「その先」** — 将来の業績や立ち位置 — を読めるでしょうか？
+:::
+:::
+::: {.column width="45%"}
+### まず予想を（挙手）
+
+- **A**：読める。CFの形を見れば成長・成熟・衰退が分かる
+- **B**：読めない。CFは過去のお金の記録にすぎない
+
+::: {.code-output style="margin-top: 1em;"}
+今日の追試で、あなたの予想が**どちらに近いか**を確認します。
+:::
+:::
+:::
+
+::: {.notes}
+挙手で学生の仮説を持たせる。正解は「読める（ただし粗い分類からの外挿）」。
+Day9 のイベント・スタディが「ニュース」への市場反応だとすれば、今日は「企業の状態」から将来を予測する、という話題の広がり。
+:::
+
+## 使うデータと変数 {.smaller}
+
+::: {.columns}
+::: {.column width="50%"}
+### データ（企業 × 年度 のパネル）
+
+::: {.code-output}
+| 変数 | 内容 |
+|---|---|
+| `firm_id` | 企業コード |
+| `year` | 年度 |
+| `ocf` | 営業活動によるキャッシュフロー |
+| `icf` | 投資活動によるキャッシュフロー |
+| `fcf` | 財務活動によるキャッシュフロー |
+| `operating_income` | 営業利益 |
+| `total_assets` | 総資産 |
+| `sales` | 売上高 |
+:::
+:::
+::: {.column width="50%"}
+::: {.code-output style="margin-top: 1em;"}
+**注意**：`fcf` は **Financing CF（財務活動CF）** のことです。
+「フリー・キャッシュフロー（Free CF）」とは**別物**なので混同しないこと！
+
+金額は **百万円**（教科書データの単位）。
+:::
+
+::: {.code-output style="margin-top: 0.6em;"}
+**今日は `data/ch10_fundamental_analysis.csv`**（教科書『会計学の実証分析』の付随データ）を使います。
+上場企業の企業×年度パネル：**1,107社 × 2000〜2018年**。
+:::
+:::
+:::
+
+::: {.notes}
+ch10_fundamental_analysis.csv: 1,107社 × 2000〜2018年（非平衡パネル）= 17,530行。
+各社の最終年度は roa_next が NA のため、分析対象は 16,423行／1,102社（在籍1年のみの5社は除外）。
+旧合成データ data/processed/cf_demo.csv（scripts/01_make_data/01_make_cf_demo.R）は歴史的残物として保持。
+:::
+
+# 解説：キャッシュフロー計算書とライフサイクル
+
+## キャッシュフロー計算書の3つのCF {.smaller}
+
+```{=html}
+<svg viewBox="0 0 1320 240" style="width:100%;height:auto;" role="img" aria-label="キャッシュフロー計算書の3要素">
+  <rect x="10" y="30" width="410" height="180" rx="14" fill="#f5f0fb" stroke="#8556c7" stroke-width="3"/>
+  <text x="215" y="70" text-anchor="middle" font-size="22" font-weight="bold" fill="#8556c7">営業CF (OCF)</text>
+  <text x="215" y="102" text-anchor="middle" font-size="17" font-weight="bold" fill="#282A36">Operating Cash Flow</text>
+  <text x="215" y="142" text-anchor="middle" font-size="16" fill="#444">本業で現金を</text>
+  <text x="215" y="168" text-anchor="middle" font-size="16" fill="#444">生み出せたか（＋）</text>
+  <text x="215" y="196" text-anchor="middle" font-size="15" fill="#666">企業の「心臓」</text>
+
+  <rect x="455" y="30" width="410" height="180" rx="14" fill="#eef1fa" stroke="#879dde" stroke-width="3"/>
+  <text x="660" y="70" text-anchor="middle" font-size="22" font-weight="bold" fill="#4a6fd4">投資CF (ICF)</text>
+  <text x="660" y="102" text-anchor="middle" font-size="17" font-weight="bold" fill="#282A36">Investing Cash Flow</text>
+  <text x="660" y="142" text-anchor="middle" font-size="16" fill="#444">設備投資（－）／</text>
+  <text x="660" y="168" text-anchor="middle" font-size="16" fill="#444">資産売却・回収（＋）</text>
+  <text x="660" y="196" text-anchor="middle" font-size="15" fill="#666">企業の「成長意欲」</text>
+
+  <rect x="900" y="30" width="410" height="180" rx="14" fill="#fdeef6" stroke="#e3439e" stroke-width="3"/>
+  <text x="1105" y="70" text-anchor="middle" font-size="22" font-weight="bold" fill="#e3439e">財務CF (FCF)</text>
+  <text x="1105" y="102" text-anchor="middle" font-size="17" font-weight="bold" fill="#282A36">Financing Cash Flow</text>
+  <text x="1105" y="142" text-anchor="middle" font-size="16" fill="#444">借入・発行（＋）／</text>
+  <text x="1105" y="168" text-anchor="middle" font-size="16" fill="#444">返済・配当（－）</text>
+  <text x="1105" y="196" text-anchor="middle" font-size="15" fill="#666">企業の「資金調達方針」</text>
+</svg>
+```
+
+::: {.code-output}
+**3CFの符号（＋／－）の組み合わせ**は、企業が今どんな局面にいるかを雄弁に語ります。<br>
+これが **Dickinson (2011)** の出発点です。
+:::
+
+::: {.notes}
+OCF＞0 は本業でお金を稼いでいる証。ICF＜0 は投資している（拡大志向）、資産売却なら＋になる。FCF＞0 は外部から資金を集めている、＜0 は返済・配当している。
+「3CFの符号パターン＝企業の行動パターン」として印象させる。
+:::
+
+## 企業のライフサイクル5ステージ {.smaller}
+
+::: {.columns}
+::: {.column width="48%"}
+```{=html}
+<svg viewBox="0 0 620 320" style="width:100%;height:auto;" role="img" aria-label="企業ライフサイクルの5ステージ">
+  <rect x="10" y="10" width="600" height="52" rx="10" fill="#faf8fd" stroke="#8556c7" stroke-width="2"/>
+  <text x="30" y="43" font-size="20" font-weight="bold" fill="#8556c7">導入期</text>
+  <text x="140" y="43" font-size="17" fill="#333">新分野への参入・投資段階</text>
+
+  <rect x="10" y="72" width="600" height="52" rx="10" fill="#faf8fd" stroke="#8556c7" stroke-width="2"/>
+  <text x="30" y="105" font-size="20" font-weight="bold" fill="#8556c7">成長期</text>
+  <text x="140" y="105" font-size="17" fill="#333">拡大志向・外部資金で投資</text>
+
+  <rect x="10" y="134" width="600" height="52" rx="10" fill="#fbe3f1" stroke="#e3439e" stroke-width="2"/>
+  <text x="30" y="167" font-size="20" font-weight="bold" fill="#e3439e">成熟期</text>
+  <text x="140" y="167" font-size="17" fill="#333">収益安定・自己資金で投資</text>
+
+  <rect x="10" y="196" width="600" height="52" rx="10" fill="#faf8fd" stroke="#8556c7" stroke-width="2"/>
+  <text x="30" y="229" font-size="20" font-weight="bold" fill="#8556c7">Shakeout</text>
+  <text x="160" y="229" font-size="17" fill="#333">構造調整・不採算部門の整理</text>
+
+  <rect x="10" y="258" width="600" height="52" rx="10" fill="#faf8fd" stroke="#8556c7" stroke-width="2"/>
+  <text x="30" y="291" font-size="20" font-weight="bold" fill="#8556c7">衰退期</text>
+  <text x="140" y="291" font-size="17" fill="#333">縮小・資産売却・返済</text>
+</svg>
+```
+:::
+::: {.column width="52%"}
+::: {.code-output}
+- **導入期**：本業は赤字（OCF＜0）。投資＞利益。外部資金に依存
+- **成長期**：売上拡大のため投資を積み増す（ICF＜0, FCF＞0）
+- **成熟期**：OCF＞0 で自己資金で足りる。FCF＜0 で返済・配当
+- **Shakeout**：構造調整中。一時的にCFが悪化しても立て直せる段階
+- **衰退期**：資産を売って（ICF＞0）借り入金を返済（FCF＜0）
+:::
+:::
+:::
+
+::: {.notes}
+この5分類は Dickinson (2011) が提案したもの。従来の「売上成長率」「利益」「企業年齢」による分類の代替として、CFの符号だけで企業ステージを識別できることを示した。
+:::
+
+## Dickinson (2011)：CFの符号によるライフサイクル分類 {.smaller}
+
+**OCF・ICF・FCF の符号の組み合わせ（$2^3 = 8$ 通り）でステージを判定します。**
+
+| OCF | ICF | FCF | ライフサイクル |
+|:---:|:---:|:---:|---|
+| − | − | ＋ | **導入期**（Investment stage） |
+| − | − | − | **導入期** |
+| − | ＋ | ＋ | **導入期** |
+| ＋ | − | ＋ | **成長期**（Growth stage） |
+| ＋ | ＋ | ＋ | **成長期** |
+| ＋ | − | − | **成熟期**（Maturity stage） |
+| ＋ | ＋ | − | **Shakeout** |
+| − | ＋ | − | **衰退期**（Decline stage） |
+
+::: {.code-output}
+**重要**：これは**会計上の符号**だけで行う分類です。<br>
+Dickinson (2011) は、この符号分類が**企業の将来業績・破綻と強く関係する**ことを示しました（本日の追試対象です）。
+:::
+
+::: {.notes}
+8通りの符号パターンは漏れなく5ステージにマッピングされる（一部ステージは複数パターン対応）。
+OCF<0 & ICF<0 & FCF>0 は「外部資金で投資しているが本業は赤字」＝導入期の典型。
+FCF＞0＝資金調達依存、FCF＜0＝自己資金で配当・返済できる、という解釈が鍵。
+:::
+
+## Dickinson (2011) の主な知見 {.smaller}
+
+::: {.incremental}
+- CFの符号分類は、**売上成長率・利益・企業年齢**などの従来変数より、**ライフサイクルを正確に捉えている**
+- 成熟期企業は**安定した将来収益**、導入期企業は**将来の収益不確実性が高い**
+- ライフサイクルは**収益性・株価・破綻リスク**と体系的に関係する
+- ⇒ **CFのパターンは「将来の企業業績」の有用なプロキシ**
+:::
+
+::: {.code-output style="margin-top: 0.5em;"}
+**本日の接近**：Dickinson は「分類ごとの平均比較」で示しました。<br>
+今日はさらに進んで、**重回帰分析**で<br>
+<span class="marky">CF項目（連続値）を規模などの統制変数で抑えたまま、来期ROAを予測できるか</span>を確認します。
+:::
+
+::: {.notes}
+追試の狙いを明確に。分類比較は「粗い」、重回帰は「連続値＋統制」。両方を示すことで方法の違いを体感させる。
+元論文の従属変数は将来キャッシュフロー・株価リターン等だが、本授業ではデータ制約から「来期ROA」を将来業績の代理変数とする。
+:::
+
+# 本日の接近：分類から重回帰へ
+
+## 重回帰分析で何を検証するのか {.smaller}
+
+::: {.columns}
+::: {.column width="52%"}
+::: {.code-output}
+**被説明変数**：`roa_next`（**来期**のROA）
+$$ \text{ROA} = \frac{\text{営業利益}}{\text{総資産}} $$
+当期のCFから**1年先**の収益性を予測する。
+
+**説明変数**：
+- `ocf_ta` = ocf / total_assets
+- `icf_ta` = icf / total_assets
+- `fcf_ta` = fcf / total_assets
+- `sales`（規模・成長の統制）
+- `total_assets`（規模の統制）
+:::
+:::
+::: {.column width="48%"}
+### なぜ総資産で割るのか？
+
+::: {.code-output}
+CFや利益は**金額**なので、大きい会社ほど値が大きい。
+**総資産で割って「比率」にする**ことで、
+
+- 規模の影響を除き、**企業間の比較**が可能に
+- 係数の解釈が「資産1円あたり◯円のCF」という**経済的な意味**を持つ
+:::
+:::
+:::
+
+::: {.notes}
+sales と total_assets はそのまま（百万円）入れるが、桁が大きいので係数は很小的になる。読み方は符号・t値・p値に集中させる。多重共線性は制限事項として後で議論。
+:::
+
+## 重回帰モデルの定式化 {.smaller}
+
+$$
+\text{roa\_next}_{it} = \beta_0 + \beta_1\, \text{ocf\_ta}_{it} + \beta_2\, \text{icf\_ta}_{it} + \beta_3\, \text{fcf\_ta}_{it} + \beta_4\, \text{sales}_{it} + \beta_5\, \text{total\_assets}_{it} + \varepsilon_{it}
+$$
+
+- $i$：企業、$t$：年度。推定は **pooled OLS**（全企業・全年度を1つの回帰に積み上げる、`lm()`）
+- Dickinson の知見から**期待される符号**：
+  - $\beta_1 > 0$：営業CF比率が高い（成熟・収益性高）ほど来期ROAも高い
+  - $\beta_2 < 0$：投資CFが負（投資が重い）は当期の重石
+  - $\beta_3 < 0$：財務CFが負（返済・配当）は成熟企業のサイン
+
+::: {.notes}
+pooled OLS は企業・年度の固定効果を入れていない。クラスターロバストSEは「発展」として言及のみ（実装しない）。
+βの期待符号はDickinson (2011) の理論から導く。ただし重回帰の係数は「偏った効果」なので、実データでは期待と一致しない符号が出ることもある。
+実際、本データでは fcf_ta の係数は正而出力 → 結果を出したら偏った効果として議論する（解釈スライド参照）。
+:::
+
+# ライブ分析：R で実装しよう
+
+## Step 1：データを読み込み、分析用変数を作る {.smaller}
+
+```{r}
+#| eval: false
+library(tidyverse)
+
+cf <- read_csv("data/ch10_fundamental_analysis.csv", show_col_types = FALSE)
+
+cf <- cf |>
+    arrange(firm_id, year) |>          # 企業内での時系列順に
+    group_by(firm_id) |>
+    mutate(
+        roa      = operating_income / total_assets,  # 当期ROA
+        roa_next = lead(roa),                        # 来期ROA（被説明変数）
+        ocf_ta   = ocf / total_assets,               # 営業CF／総資産
+        icf_ta   = icf / total_assets,               # 投資CF／総資産
+        fcf_ta   = fcf / total_assets                # 財務CF／総資産
+    ) |>
+    ungroup() |>
+    filter(!is.na(roa_next))           # 最終年度（来期がない）は除外
+```
+
+::: {.code-output}
+`lead(roa)`：**企業内で**1行下げ（＝来期）のROAを持ってくる。<br>
+`arrange(firm_id, year)` ＋ `group_by(firm_id)` を最初にやらないと、他社にまたがって「来期」がずれるので注意！
+:::
+
+::: {.notes}
+Day9 で lag() を group_by() 付きで使った。lead() も同じで、グループ内・並び順が重要。
+cf2（分析対象）は各社の最終年度が除外され、17,530 − 1,107 = 16,423 行（1,102社。在籍1年のみの5社は消える）。
+:::
+
+## Step 2：説明的統計を見る {.smaller}
+
+```{r}
+#| echo: false
+cf2 |>
+    summarise(
+        n_observ = n(),
+        n_firm   = n_distinct(firm_id),
+        roa_next = f4(mean(roa_next)),
+        ocf_ta   = f4(mean(ocf_ta)),
+        icf_ta   = f4(mean(icf_ta)),
+        fcf_ta   = f4(mean(fcf_ta))
+    ) |>
+    print()
+```
+
+::: {.code-output}
+- 分析対象は **`r fmt_n(nrow(cf2))` 観測**（`r n_distinct(cf2$firm_id)` 社 × 最大19期：2000〜2018年）
+- 来期ROAの平均は `r f4(mean(cf2$roa_next))`（約2.6%）
+- 各CFは総資産に比して数%の大きさ（`ocf_ta` 平均 `r f4(mean(cf2$ocf_ta))` 等）→ **比率変数として規模の効果を消せている**
+:::
+
+::: {.notes}
+mean(ocf_ta) ≈ 0.055。総資産1円あたり約5.5円の営業CF、という解釈。
+ステージ別の ocf_ta 平均値は構成上 Dickinson の分類直感と一致する（導入期・衰退期は ocf<0 → 負、成長期・成熟期・Shakeout は ocf>0 → 正）。
+:::
+
+## Step 3：重回帰分析（`lm()`）を実行する {.smaller}
+
+```{r}
+#| eval: false
+m1 <- lm(
+    roa_next ~ ocf_ta + icf_ta + fcf_ta + sales + total_assets,
+    data = cf2
+)
+summary(m1)
+```
+
+::: {.columns}
+::: {.column width="50%"}
+::: {.code-output}
+**書き方の型**：
+
+lm( 被説明変数 ~ 説明変数1 + 説明変数2 + …, data = データ名 )
+
+`~` の右変数を `+` で並べるだけ。
+`cf2` を `data` に指定するのを忘れない！
+:::
+:::
+::: {.column width="50%"}
+::: {.code-output}
+**今日読むもの（`summary(m1)` の中から）**：
+
+- `Estimate`：回帰係数 $\hat\beta$
+- `t value`：係数の t値
+- `Pr(>|t|)`：p値
+- `Multiple R-squared`：決定係数 $R^2$
+:::
+:::
+:::
+
+::: {.notes}
+Day6-7 で学んだ simple regression の lm() と完全に同じ構文。説明変数を"+"で増やすだけで重回帰。
+固定効果は入れない（pooled OLS）。ここでは企業・年度の区別なく1つの回帰に全観測を積み上げる。
+:::
+
+## Step 3 の結果：回帰出力を確認する {.smaller}
+
+```{r}
+#| echo: false
+sci <- function(x) ifelse(abs(x) < 0.001, sprintf("%.2e", x), sprintf("%.4f", x))
+m1_tidy |>
+    mutate(
+        estimate  = sci(estimate),
+        std.error = sci(std.error),
+        statistic = sprintf("%.2f", statistic),
+        p.value   = ifelse(p.value < 0.001, "<0.001", sprintf("%.3f", p.value))
+    ) |>
+    print()
+```
+
+::: {.code-output}
+- **`ocf_ta`**：係数 `r f4(m1_tidy$estimate[2])`、$t=$ `r f2(m1_tidy$statistic[2])`、p $<$ 0.001 → **来期ROAを強く正しく予測**（Dickinson と整合）
+- **`icf_ta`**：負で5%水準有意（$t=$ `r f2(m1_tidy$statistic[3])`）→ 投資の重石は来期利益の重石
+- **`fcf_ta`**：**正**で有意（$t=$ `r f2(m1_tidy$statistic[4])`）→ 「負＝成熟期サイン」の単純な期待と異なる（解釈スライドで議論）
+- **`sales`・`total_assets`**：**不有意**（$p > 0.10$）→ CF変数を統制すると規模の偏った効果は弱い
+- 決定係数 $R^2=$ `r f3(m1_glance$r.squared)`（adj. $R^2=$ `r f3(m1_glance$adj.r.squared)`） → 説明力は控えめだが、`ocf_ta` の有意性は堅い
+:::
+
+::: {.notes}
+係数の読み方：「他変数を一定とすると、ocf_ta が0.01（総資産の1%）上がると来期ROAは 0.0011（0.11ポイント）上がる」。
+ocf_ta の t値は24.8と大きい。R²は0.06程度 — 企業レベルの来期ROA予測は元々難しく、重要なのは ocf_ta の有意性（追試の核心）。
+sales と total_assets の相関（0.71）は多重共線性の材料だが、本データでは規模変数どちらも不有意だった。
+:::
+
+## Step 4：相関行列で「予備知識」を確認する {.smaller}
+
+```{r}
+#| echo: false
+#| fig-height: 4.4
+#| fig-width: 7.5
+cor_mat <- cf2 |>
+    select(ocf_ta, icf_ta, fcf_ta, sales, total_assets, roa_next) |>
+    cor(use = "complete.obs")
+
+cor_mat |>
+    as.data.frame() |>
+    rownames_to_column("v1") |>
+    pivot_longer(-v1, names_to = "v2", values_to = "r") |>
+    ggplot(aes(x = v2, y = fct_rev(v1), fill = r)) +
+    geom_tile(colour = "white", linewidth = 0.8) +
+    geom_text(aes(label = sprintf("%.2f", r)), size = 3.6) +
+    scale_fill_gradient2(low = "#879dde", mid = "white", high = "#e3439e",
+                         midpoint = 0, limits = c(-1, 1)) +
+    labs(title = "相関行列（分析対象変数）", x = NULL, y = NULL) +
+    theme(axis.text.x = element_text(angle = 35, hjust = 1))
+```
+
+::: {.code-output}
+- **`ocf_ta` と `roa_next` の相関 `r f2(cor(cf2$ocf_ta, cf2$roa_next, use = "complete.obs"))`** → 営業CF比率は来期ROAと正に相関
+- **`sales` と `total_assets` の相関 `r f2(cor(cf2$sales, cf2$total_assets, use = "complete.obs"))`** → 規模変数はかなり強く相関（**多重共線性の材料**）
+:::
+
+::: {.notes}
+相関行列は重回帰の「健康診断」。2変数間の強い相関は、重回帰での係数の解釈を難しくする（部分的な効果として読む）。
+ocf_ta と roa_next の相関は Day6 の simple regression でも効いた変数の連続。
+:::
+
+## Step 5：回帰係数プロット（95% CI付き） {.smaller}
+
+数値表だと「どの係数が強いか」が見えにくいので、**係数＋95%信頼区間**を1枚のグラフにします。
+
+```{r}
+#| echo: false
+#| fig-height: 4.6
+#| fig-width: 8.5
+m1_tidy |>
+    filter(term != "(Intercept)") |>
+    mutate(
+        lo = estimate - 1.96 * std.error,
+        hi = estimate + 1.96 * std.error,
+        term = reorder(term, estimate)
+    ) |>
+    ggplot(aes(x = term, y = estimate)) +
+    geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+    geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.2, colour = "#879dde", linewidth = 1) +
+    geom_point(size = 3.5, colour = "#8556c7") +
+    coord_flip() +
+    labs(
+        title = "重回帰分析の係数と95%信頼区間（被説明変数：来期ROA）",
+        x = NULL, y = "回帰係数（推定値 ± 1.96 SE）"
+    )
+```
+
+::: {.code-output}
+- 信頼区間が **0を含まない** 係数は5%水準で有意（$|t| > 1.96$ と同義）
+- **`ocf_ta`・`fcf_ta`** は CI が0を含まず有意。**`sales`・`total_assets`** の CI は0を跨ぐ（不有意）
+:::
+
+::: {.notes}
+Day7 の信頼区間の考え方の再利用。重回帰では「他変数を一定とした上の偏った効果」のCI。
+本データでは sales・total_assets の CI が0を跨ぎ（不有意）→ 規模変数の偏った効果は弱い。
+両者の相関0.71と合わせて「統制変数の意味・多重共線性」の議論材料に。
+:::
+
+# 補足分析：Dickinson (2011) 型の分類で見る
+
+## 分類ごとの来期ROAを比較する {.smaller}
+
+```{r}
+#| eval: false
+cf3 <- cf2 |>
+    mutate(
+        stage = case_when(   # Dickinson (2011) 型の符号分類
+            ocf < 0 & icf < 0 & fcf > 0 ~ "導入期",
+            ocf < 0 & icf < 0 & fcf < 0 ~ "導入期",
+            ocf < 0 & icf > 0 & fcf > 0 ~ "導入期",
+            ocf > 0 & icf < 0 & fcf > 0 ~ "成長期",
+            ocf > 0 & icf > 0 & fcf > 0 ~ "成長期",
+            ocf > 0 & icf < 0 & fcf < 0 ~ "成熟期",
+            ocf > 0 & icf > 0 & fcf < 0 ~ "Shakeout",
+            ocf < 0 & icf > 0 & fcf < 0 ~ "衰退期",
+            TRUE ~ "その他"
+        )
+    )
+
+cf3 |>
+    group_by(stage) |>
+    summarise(n = n(), mean_roa_next = mean(roa_next), .groups = "drop") |>
+    arrange(desc(mean_roa_next))
+```
+
+::: {.code-output}
+`case_when()` は **上から順に評価**される。符号の8通り＋境界ケース（0や欠損）は「その他」に落ちる。
+cf3 は **cf2（来期ROAが揃ったデータ）に対して** 作る点に注意。
+:::
+
+::: {.notes}
+Day9 の event 分類（case_when + cat）と同じ型。今回は符号の組み合わせで stage を作る。
+ Dickinson の元論文でも、この分類は会計項目の符号のみで機械的に判定できる点が実務的な強み。
+:::
+
+## 分類結果：ステージごとの来期ROA {.smaller}
+
+```{r}
+#| echo: false
+#| fig-height: 4.2
+#| fig-width: 11
+stage_sum <- cf3 |>
+    group_by(stage) |>
+    summarise(
+        n = n(),
+        mean_roa_next = mean(roa_next),
+        median_roa_next = median(roa_next),
+        .groups = "drop"
+    ) |>
+    arrange(desc(median_roa_next))
+
+cf3 |>
+    mutate(stage = fct_reorder(stage, roa_next, .fun = median)) |>
+    ggplot(aes(x = stage, y = roa_next, fill = stage)) +
+    geom_boxplot(outlier.shape = NA, alpha = 0.75, show.legend = FALSE) +
+    geom_jitter(width = 0.15, height = 0, alpha = 0.12, size = 0.6) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+    scale_fill_manual(values = c("導入期" = "#879dde", "成長期" = "#8556c7",
+                                 "成熟期" = "#4CAF50", "Shakeout" = "#e3439e",
+                                 "衰退期" = "grey50", "その他" = "grey70")) +
+    labs(
+        title = "ライフサイクル・ステージ別の来期ROA（Dickinson 2011 型分類）",
+        x = NULL, y = "来期ROA（営業利益／総資産）"
+    )
+```
+
+::: {.code-output}
+- **成熟期**の来期ROAが最も高く（中央値 `r f2(100 * median(filter(cf3, stage == "成熟期")$roa_next))`%）、**導入期・衰退期**が最も低い（ともに0.5%未満）→ Dickinson (2011) の知見と概ね整合
+- ステージ分類だけで**将来業績の並びが既に見えている**
+:::
+
+::: {.notes}
+中央値で並べたボックスプロット。成熟期が正（約2%）、導入期・衰退期はほぼゼロという順序が教科書データでも出ている。
+「分類（粗い）→ 重回帰（連続値）」という本日の動機をここで再確認させる。
+:::
+## 分類の平均値テーブルで確認する {.smaller}
+
+```{r}
+#| echo: false
+stage_sum |>
+    mutate(
+        n_str = fmt_n(n),
+        mean_roa_next = f4(mean_roa_next),
+        median_roa_next = f4(median_roa_next)
+    ) |>
+    select(stage, n_str, mean_roa_next, median_roa_next) |>
+    print()
+```
+
+::: {.code-output}
+- **成熟期**：来期ROA平均 `r f4(filter(stage_sum, stage == "成熟期")$mean_roa_next)` → 最も高い
+- **導入期**：来期ROA平均 `r f4(filter(stage_sum, stage == "導入期")$mean_roa_next)` → **著しく低い**（将来不確実性が高い）
+:::
+
+::: {.notes}
+本データでは「その他」は148観測（0.9%）— CF がちょうど0のケース。
+成熟期の割合が最も高い（約57%）ことは、上場企業の成熟した企業構造とも整合的。
+cf2 の ocf・icf・fcf に 0 が含まれると「その他」に入る点に注意。
+:::
+
+## 解釈：重回帰結果をDickinson (2011) と読む {.smaller}
+
+::: {.columns}
+::: {.column width="52%"}
+::: {.code-output}
+**① `ocf_ta` の係数は正（$t=$ `r f2(m1_tidy$statistic[2])`）**
+
+営業CF比率が高い企業＝成熟・収益性の高い企業 → **来期ROAも高い**。
+Dickinson の「成熟期は将来収益が安定」を**連続値の回帰**で確認。
+
+**② `icf_ta` の係数は負、`fcf_ta` の係数は正（$t=$ `r f2(m1_tidy$statistic[4])`）**
+
+`icf_ta` の負（投資の重石）は期待どおり。一方 `fcf_ta` の正は、
+「財務CFが負＝成熟期サイン」という**単純な期待と異なる**。
+
+営業CF・投資CFを統制した上で、外部から資金を調達できること自体が
+将来の収益性を予測する ― 重回帰の係数は**偏った効果**であり、
+何を統制するかで符号が変わりうる。これが実データ解釈の肝。
+:::
+:::
+::: {.column width="48%"}
+::: {.code-output}
+**③ 分類分析（補足）との関係**
+
+ステージ別ボックスプロットは「粗い区別」、重回帰は
+「**規模を統制した上での各CFの偏った効果**」。
+
+成熟期が最も高く・導入期／衰退期が低い（分類分析）と、`ocf_ta` の正係数（重回帰）は
+同じ方向を向く — **追試の核心（営業CF＝ライフサイクルのプロキシ）は確認できた**。
+:::
+:::
+:::
+
+::: {.notes}
+回帰係数の「正負」と Dickinson のステージ解釈を対応づけて読む。
+fcf_ta の正符号は β3<0 の期待と外れる → 「偏った効果」「OCF+ICF+FCF≈現金変動」という会計的アイデンティティ、予測vsメカニズムの議論につなげる。
+数値は m1_tidy から動的に挿入されている。
+:::
+
+# 演習
+
+## 演習：重回帰を変えてみよう（10分） {.smaller}
+
+::: {.columns}
+::: {.column width="50%"}
+::: {.code-output}
+**やること**：
+1. `m1` を複製して `m2` を作り、**`sales` を外す**（`roa_next ~ ocf_ta + icf_ta + fcf_ta + total_assets`）
+2. `tidy(m2)` で係数とt値を比較：**`ocf_ta` の係数はどのくらい変わったか？**
+3. 加えて `m3` ：**来期ROAではなく当期ROA**（`roa`）を被説明変数に入れてみる
+:::
+:::
+::: {.column width="50%"}
+::: {.code-output}
+**考えさせる問い**：
+- `sales`・`total_assets` は互いに強く相関する（多重共線性）。片方を外すと係数はどう動く？
+- `ocf_ta` は「来期」ではなく「当期」ROAとも相関するはず。`m3` では係数は正か負か？**なぜか？**
+- Dickinson (2011) なら、この結果をどう解釈するか？
+:::
+:::
+:::
+
+::: {.code-output style="margin-top: 0.4em;"}
+**ヒント**：`m2 <- lm(roa_next ~ ocf_ta + icf_ta + fcf_ta + total_assets, data = cf2)`
+:::
+
+::: {.notes}
+多重共線性の体感（sales を外すと ocf_ta の係数はほぼ不変だが、total_assets は不有意→有意（t=-1.5→-3.4）になり係数の絶対値も増大）と、当期ROA vs 来期ROA の違い（メカニズムの区別）を体感させる。
+m3 の ocf_ta 係数は当期利益と機械的に相関するため正で大きくなる（実際 +0.16、t=32）。「予測か因果か」の議論への導入。
+# まとめ
+
+## 追試の制限事項を議論しよう {.smaller}
+
+::: {.columns}
+::: {.column width="50%"}
+::: {.code-output}
+**① pooled OLS の限界**
+
+- 企業・年度 effect を入れていない → **標準誤差が過小評価**される可能性
+- 発展：企業クラスターロバストSE、固定効果回帰（実装はしないが、レポートでは言及可）
+
+**② 多重共線性**
+
+- `sales` と `total_assets` は相関0.71 → 個々の係数の解釈に注意
+- 重要なのは **joint な予測力（R²・F検定）**
+:::
+:::
+::: {.column width="50%"}
+::: {.code-output}
+**③ 予測と因果の区別**
+
+- 「来期ROAを予測できる」は**予測に関する主張**であり、因果（CFが業績を引き起こす）ではない
+- reverse causality：来期ROAの期待が現在のCF決定にも影響しうる
+
+**④ データの制約**
+
+- 教科書データは2000〜2018年・1,107社。**業種情報を持たない** → 業界効果が未統制
+- 発展：業種コードの取得と年度ダミー・業種ダミーの検討
+:::
+:::
+:::
+
+::: {.notes}
+制限事項は「分析の弱点を先言して信頼を得る」学術的作法のデモ。学生に1つ取り上げせて発表させる。
+cluster SE・固定効果は発展事項として（Day11以降）触れる可能性あり。
+:::
+
+## 今日おぼえたこと {.smaller}
+
+::: {.incremental}
+- **キャッシュフロー計算書の3CF（OCF・ICF・FCF）の符号パターン**は企業のライフサイクル（導入期〜衰退期）を捉えるプロキシになる（Dickinson 2011）
+- 分析のパイプライン：**比率化（`/ total_assets`）→ `lead()` で将来変数 → `lm()` で重回帰 → `tidy()` で表化 → 係数プロット**
+- 回帰出力の読み方：**Estimate（符号と大きさ）・t値・p値・R²**
+- 本データ（教科書データ）では **`ocf_ta` が来期ROAの最も強い予測変数**（$t=$ `r f2(m1_tidy$statistic[2])`）、Dickinson の知見と整合
+- **制限事項**（pooled OLS・多重共線性・予測vs因果）を自覚した上で結果を解釈する
+:::
+
+::: {.code-output style="margin-top: 0.4em;"}
+**次回に向けて**：予測変数の追加（売上成長率・企業年齢）、**分類によるロジスティック回帰（破綻予測）**への拡張、<br>
+教科書第10章自身の分析（ステージダミー＋当期ROA）との比較も検討します。
+:::
+
+::: {.notes}
+Day10 のまとめ。重回帰の基本構文（lm + tidy）と、CF→ライフサイクル→将来業績という Dickinson (2011) の論理を一通り実装した。
+データは教科書データ ch10_fundamental_analysis.csv（設計は plan/analysis_plan_10.md 承認済み、データパスのみ差し替え済み）。
+教科書ch10の本人分析はステージダミーで当期ROAを回帰し、全ダミーが成熟期基準で有意に負 → 本日のステージ分析と方向が同じ。
+:::
+:::
